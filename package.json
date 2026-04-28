@@ -1,0 +1,18 @@
+{
+  "name": "marketplace-aggregator",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev:web": "pnpm --filter @marketplace/web dev",
+    "dev:local": "pnpm --recursive --parallel --if-present dev",
+    "build": "pnpm --recursive --if-present build",
+    "test": "pnpm --recursive --if-present test",
+    "deploy:infra": "node scripts/deploy.mjs",
+    "destroy": "pnpm --filter @marketplace/infra-cdk cdk destroy"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
+

@@ -1,0 +1,22 @@
+{
+  "name": "@marketplace/infra-cdk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "cdk": "cdk",
+    "synth": "cdk synth",
+    "test": "echo \"No tests yet for @marketplace/infra-cdk\""
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.200.0",
+    "constructs": "^10.4.0"
+  },
+  "devDependencies": {
+    "aws-cdk": "^2.1000.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  }
+}
+
