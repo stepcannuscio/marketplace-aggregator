@@ -26,11 +26,14 @@ const port = Number.parseInt(process.env.PORT ?? "4000", 10);
 const demoToken = process.env.DEMO_TOKEN ?? "demo-token";
 const webhookSecret =
   process.env.MOCK_EBAY_WEBHOOK_SECRET ?? "local-webhook-secret";
+const demoSellerId = "demo-seller";
 const recentActivityLimit = 10;
 
 const listings = new Map<string, Listing>();
+const listingInsertionOrderById = new Map<string, number>();
 const listingIdsByIdempotencyKey = new Map<string, string>();
 const processedWebhookEventIds = new Set<string>();
+let nextListingInsertionOrder = 1;
 
 function nowIso() {
   return new Date().toISOString();
@@ -47,6 +50,23 @@ function listingForResponse(listing: Listing) {
     ...listing,
     recentActivity: sortRecentActivity(listing.recentActivity),
   });
+}
+
+function listingsForResponse() {
+  return [...listings.values()]
+    .sort((left, right) => {
+      const createdAtComparison = right.createdAt.localeCompare(left.createdAt);
+
+      if (createdAtComparison !== 0) {
+        return createdAtComparison;
+      }
+
+      return (
+        (listingInsertionOrderById.get(right.id) ?? 0) -
+        (listingInsertionOrderById.get(left.id) ?? 0)
+      );
+    })
+    .map(listingForResponse);
 }
 
 function getHeader(request: IncomingMessage, name: string) {
@@ -122,18 +142,17 @@ function verifyWebhookSignature(rawBody: Buffer, signatureHeader?: string) {
 function buildListing(body: unknown) {
   const request = CreateListingRequestSchema.parse(body);
   const timestamp = nowIso();
-  const listingNumber = listings.size + 1;
 
   return ListingSchema.parse({
     id: `lst_${randomUUID()}`,
+    sellerId: demoSellerId,
     title: request.title,
     description: request.description,
     price: request.price,
     quantity: request.quantity,
     createdAt: timestamp,
     updatedAt: timestamp,
-    publishState: "PUBLISHED",
-    marketplaceListingId: `mock-ebay-${String(listingNumber).padStart(4, "0")}`,
+    publishState: "PENDING",
     recentActivity: [],
   });
 }
@@ -257,6 +276,8 @@ async function handleCreateListing(
   const body = await readJson(request);
   const listing = buildListing(body);
   listings.set(listing.id, listing);
+  listingInsertionOrderById.set(listing.id, nextListingInsertionOrder);
+  nextListingInsertionOrder += 1;
   listingIdsByIdempotencyKey.set(idempotencyKey, listing.id);
 
   sendJson(
@@ -270,7 +291,7 @@ async function handleCreateListing(
 
 function handleListListings(response: ServerResponse) {
   const responseBody = ListListingsResponseSchema.parse({
-    listings: [...listings.values()].map(listingForResponse),
+    listings: listingsForResponse(),
   });
 
   sendJson(response, 200, responseBody);

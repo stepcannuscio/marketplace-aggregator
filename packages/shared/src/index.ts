@@ -40,6 +40,7 @@ export const ListingActivitySchema = z.discriminatedUnion("type", [
 
 export const ListingSchema = z.object({
   id: z.string().min(1),
+  sellerId: z.string().min(1),
   title: z.string().min(1),
   description: z.string().min(1),
   price: PriceSchema,

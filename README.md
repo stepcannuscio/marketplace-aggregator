@@ -47,6 +47,18 @@ curl -i http://localhost:4000/listings \
 
 Copy the returned `listing.id`.
 
+The created listing should include:
+
+- `sellerId: "demo-seller"`
+- `publishState: "PENDING"`
+- `recentActivity: []`
+
+It should not include `marketplaceListingId` until a later publish step assigns
+one.
+
+Run the same command again with the same `Idempotency-Key`. The API should
+return `200` with the original listing instead of creating a duplicate.
+
 ### 3. List Listings
 
 Run:
@@ -55,6 +67,10 @@ Run:
 curl -i http://localhost:4000/listings \
   -H 'Authorization: Bearer demo-token'
 ```
+
+Listings are returned newest first. Each listing includes inline
+`recentActivity`, so `GET /listings` contains enough data to render the main
+local UI.
 
 ### 4. Add Mock Activity
 
