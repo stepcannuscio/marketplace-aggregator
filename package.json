@@ -5,6 +5,7 @@
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "dev:web": "pnpm --filter @marketplace/web dev",
+    "dev:listings-api": "pnpm --filter @marketplace/listings-api dev",
     "dev:local": "pnpm --recursive --parallel --if-present dev",
     "build": "pnpm --recursive --if-present build",
     "test": "pnpm --recursive --if-present test",
@@ -15,4 +16,3 @@
     "typescript": "^5.9.3"
   }
 }
-
