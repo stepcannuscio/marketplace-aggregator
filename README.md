@@ -93,6 +93,9 @@ pnpm destroy
 ```
 
 The prototype stack deletes its S3 web bucket and DynamoDB table on destroy.
+At the prompt scale, the deployed stack should cost pennies to well under
+$1/month outside normal free-tier variance, and roughly cents for a single day.
+The stack avoids NAT gateways, provisioned databases, and always-on compute.
 
 ## Tests
 

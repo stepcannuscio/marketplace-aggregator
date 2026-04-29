@@ -26,8 +26,9 @@ agent handoff context.
 - `marketplace-publisher`
 - `marketplace-webhook-receiver`
 
-Avoid retired marketplace-specific service names or generic names like
-`webhook-receiver`.
+Keep these implementation identifiers stable for this prototype handoff. In
+docs, describe their responsibilities specifically: async mock marketplace
+publish worker and mock marketplace webhook receiver.
 
 ## MVP Scope
 
@@ -59,11 +60,11 @@ Avoid retired marketplace-specific service names or generic names like
 
 ## Explicit Non-Goals
 
-- No SNS in the publish flow.
-- No reconciliation service or scheduled recovery job in MVP.
-- No `GET /listings/activity` endpoint in MVP.
-- No `price_change_request` event in MVP.
-- No marketplace selector in the create-listing flow.
+- No publish fan-out topic in the MVP flow.
+- No scheduled recovery job in MVP.
+- No separate activity endpoint in MVP.
+- No mock marketplace events beyond sold/comment in MVP.
+- No multi-marketplace targeting in the create-listing flow.
 
 ## Safety Requirements
 
