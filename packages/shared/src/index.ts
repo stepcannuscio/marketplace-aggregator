@@ -64,6 +64,15 @@ export const CreateListingRequestSchema = z.object({
   quantity: z.number().int().positive().default(1),
 }).strict();
 
+export const MockMarketplaceListingRequestSchema = z.object({
+  listingId: z.string().min(1),
+  sellerId: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().min(1),
+  price: PriceSchema,
+  quantity: z.number().int().nonnegative(),
+}).strict();
+
 const MockMarketplaceEventBaseSchema = z.object({
   listingId: z.string().min(1),
   eventId: z.string().min(1).optional(),
@@ -133,6 +142,11 @@ export const MockMarketplaceEventResponseSchema = z.object({
   acceptedEvent: AcceptedEventSchema,
 }).strict();
 
+export const MockMarketplaceListingResponseSchema = z.object({
+  marketplaceListingId: z.string().min(1),
+  duplicate: z.boolean(),
+}).strict();
+
 export const WebhookAcknowledgementSchema = z.object({
   received: z.literal(true),
   duplicate: z.boolean(),
@@ -144,6 +158,9 @@ export type Price = z.infer<typeof PriceSchema>;
 export type ListingActivity = z.infer<typeof ListingActivitySchema>;
 export type Listing = z.infer<typeof ListingSchema>;
 export type CreateListingRequest = z.infer<typeof CreateListingRequestSchema>;
+export type MockMarketplaceListingRequest = z.infer<
+  typeof MockMarketplaceListingRequestSchema
+>;
 export type MockMarketplaceEventRequest = z.infer<
   typeof MockMarketplaceEventRequestSchema
 >;
@@ -155,6 +172,9 @@ export type ListListingsResponse = z.infer<typeof ListListingsResponseSchema>;
 export type AcceptedEvent = z.infer<typeof AcceptedEventSchema>;
 export type MockMarketplaceEventResponse = z.infer<
   typeof MockMarketplaceEventResponseSchema
+>;
+export type MockMarketplaceListingResponse = z.infer<
+  typeof MockMarketplaceListingResponseSchema
 >;
 export type WebhookAcknowledgement = z.infer<
   typeof WebhookAcknowledgementSchema

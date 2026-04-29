@@ -52,7 +52,8 @@ export interface PublishListingOptions {
 }
 
 export interface PublishToMockMarketplaceOptions {
-  endpointUrl: string | URL;
+  endpointUrl?: string | URL;
+  baseUrl?: string | URL;
   fetchImpl?: typeof fetch;
   headers?: Record<string, string>;
 }
@@ -197,9 +198,16 @@ export async function publishListing(
 export function publishToMockMarketplace(
   options: PublishToMockMarketplaceOptions,
 ): MarketplacePublishDelivery {
+  const endpointUrl =
+    options.endpointUrl ??
+    new URL(
+      "/mock-marketplace/listings",
+      options.baseUrl ?? "http://localhost:4001",
+    );
+
   return async ({ listing, idempotencyKey }) => {
     const response = await (options.fetchImpl ?? fetch)(
-      options.endpointUrl.toString(),
+      endpointUrl.toString(),
       {
         method: "POST",
         headers: {

@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/local-store" },
+    { "path": "../listings-api" },
+    { "path": "../marketplace-webhook-receiver" },
+    { "path": "../mock-marketplace" }
+  ]
+}

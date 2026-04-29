@@ -24,13 +24,18 @@ This starts the local services in parallel, including:
 
 - Web UI: `http://localhost:5173`
 - Listings API: `http://localhost:4000`
+- Mock marketplace API: `http://localhost:4001`
+- Webhook receiver: `http://localhost:4002`
 - Demo token: `demo-token`
 
 Open `http://localhost:5173`, keep `demo-token` in the token field, create a
 listing, and use the mock marketplace controls on the listing to trigger
 `item_sold` or `new_comment`.
 
-The web UI reads through Vite's `/api` proxy.
+The web UI reads through Vite's `/api` proxy. Listing routes proxy to port
+`4000`; mock marketplace routes proxy to port `4001`. The local backend runner
+starts the listings API, mock marketplace API, and webhook receiver in one Node
+process. The listings API and webhook receiver share the same in-memory store.
 
 ## Running Pieces Separately
 
@@ -43,7 +48,8 @@ pnpm dev:web
 ```
 
 This starts only Vite at `http://localhost:5173`. The UI still needs the
-listings API at `http://localhost:4000` for create/list/mock-event actions.
+listings API at `http://localhost:4000` for create/list actions and the mock
+marketplace API at `http://localhost:4001` for mock-event actions.
 
 ### Listings API Only
 
@@ -52,6 +58,15 @@ pnpm dev:listings-api
 ```
 
 This starts only the API at `http://localhost:4000` with `demo-token`.
+
+### Local Backend Only
+
+```sh
+pnpm dev:backend
+```
+
+This starts the listings API, mock marketplace API, and webhook receiver without
+Vite.
 
 ## Build
 
@@ -106,7 +121,7 @@ pnpm dev:local
 2. Use `demo-token` in the token field.
 3. Create a listing with a title, description, and USD price.
 4. Confirm the listing appears with `publishState`, quantity, marketplace ID
-   when present, and recent activity.
+   shown as not assigned, and recent activity.
 5. Use the mock marketplace panel to trigger `item_sold` and `new_comment`.
 6. Confirm recent activity updates inline on the listing.
 
@@ -137,7 +152,8 @@ The created listing should include:
 - `recentActivity: []`
 
 It should not include `marketplaceListingId` until a later publish step assigns
-one.
+one. The current local demo does not yet wire that publish outcome back into the
+listing store, so the UI normally shows the marketplace ID as not assigned.
 
 Run the same command again with the same `Idempotency-Key`. The API should
 return `200` with the original listing instead of creating a duplicate.
@@ -153,10 +169,33 @@ Listings are returned newest first. Each listing includes inline
 `recentActivity`, so `GET /listings` contains enough data to render the main
 local UI.
 
+Exercise the standalone mock marketplace publish endpoint:
+
+```sh
+curl -i http://localhost:4001/mock-marketplace/listings \
+  -X POST \
+  -H 'Authorization: Bearer demo-token' \
+  -H 'Idempotency-Key: publish-listing-1' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "listingId": "LISTING_ID",
+    "sellerId": "demo-seller",
+    "title": "Desk lamp",
+    "description": "Adjustable task lamp",
+    "price": { "amount": 42, "currency": "USD" },
+    "quantity": 2
+  }'
+```
+
+Replace `LISTING_ID` with the listing id from the create response. The response
+should include `marketplaceListingId`. This endpoint is useful for testing the
+mock marketplace contract and idempotency behavior; by itself, it does not
+update the listings API read model.
+
 Add mock activity:
 
 ```sh
-curl -i http://localhost:4000/mock-marketplace/events \
+curl -i http://localhost:4001/mock-marketplace/events \
   -X POST \
   -H 'Authorization: Bearer demo-token' \
   -H 'Content-Type: application/json' \
@@ -168,9 +207,10 @@ curl -i http://localhost:4000/mock-marketplace/events \
   }'
 ```
 
-Replace `LISTING_ID` with the listing id from the create response. Run
-`GET /listings` again. The listing should include the new item in
-`recentActivity`.
+Run `GET /listings` again. The listing should include the new item in
+`recentActivity`. In the local demo, the mock marketplace sends a signed webhook
+to `http://localhost:4002/webhooks/mock-marketplace`, and the receiver updates
+the same in-memory store used by the listings API.
 
 ## Useful Failure Checks
 
@@ -187,7 +227,7 @@ This should return `401` because the demo token is missing.
 Replace `LISTING_ID` with an existing listing id:
 
 ```sh
-curl -i http://localhost:4000/mock-marketplace/events \
+curl -i http://localhost:4001/mock-marketplace/events \
   -X POST \
   -H 'Authorization: Bearer demo-token' \
   -H 'Content-Type: application/json' \

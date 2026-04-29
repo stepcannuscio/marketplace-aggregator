@@ -4,16 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
-    "test": "echo \"No tests yet for @marketplace/mock-marketplace\""
+    "dev": "pnpm --filter @marketplace/local-store build && tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "pnpm --filter @marketplace/local-store build && vitest run"
   },
   "dependencies": {
+    "@marketplace/local-store": "workspace:*",
     "@marketplace/shared": "workspace:*"
   },
   "devDependencies": {
+    "@types/node": "^25.6.0",
     "tsx": "^4.20.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.5"
   }
 }
-

@@ -7,6 +7,7 @@
     "emitDeclarationOnly": false,
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "types": ["vitest"],
     "noEmit": false,
     "outDir": "dist",
     "rootDir": "src"
@@ -14,4 +15,3 @@
   "include": ["src"],
   "references": [{ "path": "../../packages/shared" }]
 }
-

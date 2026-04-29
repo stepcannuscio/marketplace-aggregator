@@ -5,8 +5,9 @@
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "dev:web": "pnpm --filter @marketplace/web dev",
+    "dev:backend": "pnpm --filter @marketplace/local-backend dev",
     "dev:listings-api": "pnpm --filter @marketplace/listings-api dev",
-    "dev:local": "pnpm --recursive --parallel --if-present dev",
+    "dev:local": "pnpm --parallel --filter @marketplace/local-backend --filter @marketplace/web dev",
     "build": "pnpm --recursive --if-present build",
     "test": "pnpm --recursive --if-present test",
     "deploy:infra": "node scripts/deploy.mjs",

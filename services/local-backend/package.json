@@ -1,0 +1,19 @@
+{
+  "name": "@marketplace/local-backend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "pnpm --filter @marketplace/local-store build && tsx watch src/index.ts"
+  },
+  "dependencies": {
+    "@marketplace/local-store": "workspace:*",
+    "@marketplace/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  }
+}

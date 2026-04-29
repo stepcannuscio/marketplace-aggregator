@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { Listing } from "@marketplace/shared";
 
 import {
+  publishToMockMarketplace,
   publishListing,
   type MarketplacePublishDelivery,
-} from "../src/publish.js";
+} from "./publish.js";
 
 function listing(overrides: Partial<Listing> = {}): Listing {
   return {
@@ -119,5 +120,58 @@ describe("publishListing", () => {
       marketplaceListingId: "mock_lst_123",
     });
     expect(deliver).not.toHaveBeenCalled();
+  });
+});
+
+describe("publishToMockMarketplace", () => {
+  it("posts listing payloads to the mock marketplace listings endpoint by default", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          marketplaceListingId: "mock_lst_123",
+          duplicate: false,
+        }),
+        {
+          status: 201,
+          headers: {
+            "Content-Type": "application/json",
+          },
+        },
+      ),
+    );
+    const deliver = publishToMockMarketplace({ fetchImpl });
+
+    await expect(
+      deliver({
+        listing: listing(),
+        idempotencyKey: "publish-once",
+      }),
+    ).resolves.toEqual({
+      status: 201,
+      marketplaceListingId: "mock_lst_123",
+      body: {
+        marketplaceListingId: "mock_lst_123",
+        duplicate: false,
+      },
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "http://localhost:4001/mock-marketplace/listings",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": "publish-once",
+        },
+        body: JSON.stringify({
+          listingId: "lst_123",
+          sellerId: "seller_123",
+          title: "Desk lamp",
+          description: "Adjustable task lamp",
+          price: { amount: 42, currency: "USD" },
+          quantity: 2,
+        }),
+      },
+    );
   });
 });
