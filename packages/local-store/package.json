@@ -1,0 +1,22 @@
+{
+  "name": "@marketplace/local-store",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "test": "echo \"No tests yet for @marketplace/local-store\""
+  },
+  "dependencies": {
+    "@marketplace/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

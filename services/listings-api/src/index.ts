@@ -1,13 +1,10 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { URL } from "node:url";
 
 import {
-  CreateListingRequestSchema,
   CreateListingResponseSchema,
   ListListingsResponseSchema,
-  ListingActivitySchema,
-  ListingSchema,
   MockMarketplaceEventRequestSchema,
   MockMarketplaceEventResponseSchema,
   MockMarketplaceWebhookPayloadSchema,
@@ -15,11 +12,9 @@ import {
   mockMarketplaceSignatureHeaderName,
   projectName,
   type AcceptedEvent,
-  type Listing,
-  type ListingActivity,
-  type MockMarketplaceEventRequest,
-  type MockMarketplaceWebhookPayload,
 } from "@marketplace/shared";
+
+import { buildWebhookPayload, createInMemoryListingStore } from "./store.js";
 
 export const serviceName = "listings-api";
 
@@ -29,45 +24,13 @@ const webhookSecret =
   process.env.MOCK_MARKETPLACE_WEBHOOK_SECRET ?? "local-webhook-secret";
 const demoSellerId = "demo-seller";
 const recentActivityLimit = 10;
-
-const listings = new Map<string, Listing>();
-const listingInsertionOrderById = new Map<string, number>();
-const listingIdsByIdempotencyKey = new Map<string, string>();
-const processedWebhookEventIds = new Set<string>();
-let nextListingInsertionOrder = 1;
+const listingStore = createInMemoryListingStore({
+  sellerId: demoSellerId,
+  recentActivityLimit,
+});
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function sortRecentActivity(activity: ListingActivity[]) {
-  return [...activity]
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
-    .slice(0, recentActivityLimit);
-}
-
-function listingForResponse(listing: Listing) {
-  return ListingSchema.parse({
-    ...listing,
-    recentActivity: sortRecentActivity(listing.recentActivity),
-  });
-}
-
-function listingsForResponse() {
-  return [...listings.values()]
-    .sort((left, right) => {
-      const createdAtComparison = right.createdAt.localeCompare(left.createdAt);
-
-      if (createdAtComparison !== 0) {
-        return createdAtComparison;
-      }
-
-      return (
-        (listingInsertionOrderById.get(right.id) ?? 0) -
-        (listingInsertionOrderById.get(left.id) ?? 0)
-      );
-    })
-    .map(listingForResponse);
 }
 
 function getHeader(request: IncomingMessage, name: string) {
@@ -140,109 +103,6 @@ function verifyWebhookSignature(rawBody: Buffer, signatureHeader?: string) {
   );
 }
 
-function buildListing(body: unknown) {
-  const request = CreateListingRequestSchema.parse(body);
-  const timestamp = nowIso();
-
-  return ListingSchema.parse({
-    id: `lst_${randomUUID()}`,
-    sellerId: demoSellerId,
-    title: request.title,
-    description: request.description,
-    price: request.price,
-    quantity: request.quantity,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    publishState: "PENDING",
-    recentActivity: [],
-  });
-}
-
-function buildWebhookPayload(
-  eventRequest: MockMarketplaceEventRequest,
-): MockMarketplaceWebhookPayload {
-  const basePayload = {
-    eventId: eventRequest.eventId ?? `evt_${randomUUID()}`,
-    listingId: eventRequest.listingId,
-    occurredAt: eventRequest.occurredAt ?? nowIso(),
-  };
-
-  if (eventRequest.type === "item_sold") {
-    return MockMarketplaceWebhookPayloadSchema.parse({
-      ...basePayload,
-      type: "item_sold",
-      quantitySold: eventRequest.quantitySold,
-      buyerUsername: eventRequest.buyerUsername,
-    });
-  }
-
-  return MockMarketplaceWebhookPayloadSchema.parse({
-    ...basePayload,
-    type: "new_comment",
-    commentText: eventRequest.commentText,
-    commenterUsername: eventRequest.commenterUsername,
-  });
-}
-
-function activityFromWebhook(
-  payload: MockMarketplaceWebhookPayload,
-): ListingActivity {
-  const baseActivity = {
-    id: `act_${randomUUID()}`,
-    eventId: payload.eventId,
-    listingId: payload.listingId,
-    occurredAt: payload.occurredAt,
-  };
-
-  if (payload.type === "item_sold") {
-    return {
-      ...baseActivity,
-      type: "item_sold",
-      quantitySold: payload.quantitySold,
-      buyerUsername: payload.buyerUsername,
-      summary: `Sold ${payload.quantitySold} item${
-        payload.quantitySold === 1 ? "" : "s"
-      }`,
-    };
-  }
-
-  return {
-    ...baseActivity,
-    type: "new_comment",
-    commentText: payload.commentText,
-    commenterUsername: payload.commenterUsername,
-    summary: `New comment: ${payload.commentText}`,
-  };
-}
-
-function applyWebhookPayload(payload: MockMarketplaceWebhookPayload) {
-  if (processedWebhookEventIds.has(payload.eventId)) {
-    return { duplicate: true };
-  }
-
-  const listing = listings.get(payload.listingId);
-
-  if (!listing) {
-    return { missingListing: true };
-  }
-
-  const activity = ListingActivitySchema.parse(activityFromWebhook(payload));
-  const updatedAt = nowIso();
-
-  listings.set(payload.listingId, {
-    ...listing,
-    quantity:
-      payload.type === "item_sold"
-        ? Math.max(0, listing.quantity - payload.quantitySold)
-        : listing.quantity,
-    updatedAt,
-    recentActivity: [activity, ...listing.recentActivity],
-  });
-  processedWebhookEventIds.add(payload.eventId);
-
-  return { duplicate: false };
-}
-
 async function handleCreateListing(
   request: IncomingMessage,
   response: ServerResponse,
@@ -259,42 +119,22 @@ async function handleCreateListing(
     return;
   }
 
-  const existingListingId = listingIdsByIdempotencyKey.get(idempotencyKey);
-
-  if (existingListingId) {
-    const existingListing = listings.get(existingListingId);
-
-    if (existingListing) {
-      sendJson(
-        response,
-        200,
-        CreateListingResponseSchema.parse({
-          listing: listingForResponse(existingListing),
-        }),
-      );
-      return;
-    }
-  }
-
   const body = await readJson(request);
-  const listing = buildListing(body);
-  listings.set(listing.id, listing);
-  listingInsertionOrderById.set(listing.id, nextListingInsertionOrder);
-  nextListingInsertionOrder += 1;
-  listingIdsByIdempotencyKey.set(idempotencyKey, listing.id);
+  const result = await listingStore.createListing({ idempotencyKey, body });
 
   sendJson(
     response,
-    201,
+    result.created ? 201 : 200,
     CreateListingResponseSchema.parse({
-      listing: listingForResponse(listing),
+      listing: result.listing,
     }),
   );
 }
 
-function handleListListings(response: ServerResponse) {
+async function handleListListings(response: ServerResponse) {
+  const result = await listingStore.listListings();
   const responseBody = ListListingsResponseSchema.parse({
-    listings: listingsForResponse(),
+    listings: result.listings,
   });
 
   sendJson(response, 200, responseBody);
@@ -307,13 +147,13 @@ async function handleMockMarketplaceEvent(
   const body = await readJson(request);
   const eventRequest = MockMarketplaceEventRequestSchema.parse(body);
 
-  if (!listings.has(eventRequest.listingId)) {
+  if (!(await listingStore.listingExists(eventRequest.listingId))) {
     sendError(response, 404, "listing_not_found", "Listing not found.");
     return;
   }
 
   const payload = buildWebhookPayload(eventRequest);
-  applyWebhookPayload(payload);
+  await listingStore.recordWebhookPayload(payload);
 
   const acceptedEvent: AcceptedEvent = {
     eventId: payload.eventId,
@@ -346,7 +186,7 @@ async function handleWebhook(
   const payload = MockMarketplaceWebhookPayloadSchema.parse(
     JSON.parse(rawBody.toString("utf8")) as unknown,
   );
-  const result = applyWebhookPayload(payload);
+  const result = await listingStore.recordWebhookPayload(payload);
 
   if (result.missingListing) {
     sendError(response, 404, "listing_not_found", "Listing not found.");
@@ -386,7 +226,7 @@ async function handleRequest(
     }
 
     if (method === "GET" && path === "/listings") {
-      handleListListings(response);
+      await handleListListings(response);
       return;
     }
 
