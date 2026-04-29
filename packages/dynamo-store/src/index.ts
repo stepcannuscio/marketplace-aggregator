@@ -20,6 +20,7 @@ import {
   defaultSellerId,
   listingForResponse,
   listingsForResponse,
+  ListingSchema,
   nowIso,
   type Listing,
   type ListingActivity,
@@ -73,6 +74,15 @@ function pk(entity: string, id: string) {
   return `${entity}#${id}`;
 }
 
+function listingFromItem(item: Record<string, unknown>) {
+  const { PK: _pk, SK: _sk, ...listing } = item;
+  return ListingSchema.parse(listing);
+}
+
+function optionalListingFromItem(item: Record<string, unknown> | undefined) {
+  return item ? listingFromItem(item) : undefined;
+}
+
 export function createDynamoListingStore(
   options: DynamoListingStoreOptions,
 ): ListingStore {
@@ -93,7 +103,7 @@ export function createDynamoListingStore(
         Key: { PK: pk("LISTING", listingId), SK: "LISTING" },
       }),
     );
-    return result.Item as Listing | undefined;
+    return optionalListingFromItem(result.Item);
   }
 
   return {
@@ -201,7 +211,9 @@ export function createDynamoListingStore(
         }),
       );
 
-      const listings = (result.Items ?? []) as Listing[];
+      const listings = (result.Items ?? []).map((item) =>
+        listingFromItem(item),
+      );
       return {
         listings: listingsForResponse(listings, { recentActivityLimit }),
       };

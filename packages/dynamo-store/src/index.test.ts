@@ -69,7 +69,11 @@ describe("createDynamoListingStore", () => {
     });
 
     it("returns the existing listing when the idempotency key is already known", async () => {
-      const existing = listingFixture();
+      const existing = {
+        PK: "LISTING#lst_1",
+        SK: "LISTING",
+        ...listingFixture(),
+      };
       let callCount = 0;
       const client = {
         send: vi.fn().mockImplementation(() => {
@@ -95,6 +99,8 @@ describe("createDynamoListingStore", () => {
 
       expect(result.created).toBe(false);
       expect(result.listing.id).toBe("lst_1");
+      expect(result.listing).not.toHaveProperty("PK");
+      expect(result.listing).not.toHaveProperty("SK");
     });
 
     it("handles a concurrent race by re-reading after TransactionCanceledException", async () => {
@@ -180,7 +186,14 @@ describe("createDynamoListingStore", () => {
         createdAt: "2026-02-01T00:00:00.000Z",
         updatedAt: "2026-02-01T00:00:00.000Z",
       });
-      const client = makeClient({ ScanCommand: { Items: [older, newer] } });
+      const client = makeClient({
+        ScanCommand: {
+          Items: [
+            { PK: "LISTING#lst_old", SK: "LISTING", ...older },
+            { PK: "LISTING#lst_new", SK: "LISTING", ...newer },
+          ],
+        },
+      });
 
       const store = createDynamoListingStore({
         client: client as never,
@@ -191,6 +204,8 @@ describe("createDynamoListingStore", () => {
 
       expect(result.listings[0].id).toBe("lst_new");
       expect(result.listings[1].id).toBe("lst_old");
+      expect(result.listings[0]).not.toHaveProperty("PK");
+      expect(result.listings[0]).not.toHaveProperty("SK");
     });
 
     it("returns an empty list when the table has no listings", async () => {

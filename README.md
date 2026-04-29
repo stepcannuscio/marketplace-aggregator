@@ -1,9 +1,14 @@
 # Marketplace Aggregator
 
+Marketplace Aggregator is a prototype for publishing seller listings to a
+mock marketplace and keeping the UI updated from marketplace webhooks. The
+local demo lets you create a listing, watch it publish asynchronously, and
+trigger mock marketplace activity such as sales or comments.
+
 Project constraints and fixed build decisions live in
 [PROJECT_RULES.md](PROJECT_RULES.md).
 
-## Quick Start
+## Run Locally
 
 Install dependencies once:
 
@@ -14,7 +19,7 @@ pnpm install
 If `pnpm install` warns about ignored build scripts for `esbuild`, run
 `pnpm approve-builds` and approve `esbuild`.
 
-Start the full local demo:
+Start the local demo:
 
 ```sh
 pnpm dev:local
@@ -32,16 +37,11 @@ Open `http://localhost:5173`, keep `demo-token` in the token field, create a
 listing, and wait briefly for polling to show it as published. Use the mock
 marketplace controls on the listing to trigger `item_sold` or `new_comment`.
 
-The web UI reads through Vite's `/api` proxy. Listing routes proxy to port
-`4000`; mock marketplace routes proxy to port `4001`. The local backend runner
-starts the listings API, mock marketplace API, and webhook receiver in one Node
-process. The listings API and webhook receiver share the same in-memory store.
-
-## Running Pieces Separately
+### Running Pieces Separately
 
 Use these only when you want to run part of the stack by itself.
 
-### Web UI Only
+#### Web UI Only
 
 ```sh
 pnpm dev:web
@@ -51,15 +51,7 @@ This starts only Vite at `http://localhost:5173`. The UI still needs the
 listings API at `http://localhost:4000` for create/list actions and the mock
 marketplace API at `http://localhost:4001` for mock-event actions.
 
-### Listings API Only
-
-```sh
-pnpm dev:listings-api
-```
-
-This starts only the API at `http://localhost:4000` with `demo-token`.
-
-### Local Backend Only
+#### Local Backend Only
 
 ```sh
 pnpm dev:backend
@@ -68,13 +60,41 @@ pnpm dev:backend
 This starts the listings API, mock marketplace API, and webhook receiver without
 Vite.
 
-## Build
+## AWS Deploy
+
+Configure AWS credentials, then bootstrap CDK once per account/region:
 
 ```sh
-pnpm build
+export AWS_PROFILE=your-profile
+export AWS_REGION=us-west-2
+pnpm --filter @marketplace/infra-cdk cdk bootstrap
 ```
 
-## Automated Tests
+Optional pre-flight:
+
+```sh
+pnpm --filter @marketplace/infra-cdk synth
+```
+
+Deploy:
+
+```sh
+pnpm deploy:infra
+```
+
+The deploy prints an `App URL` and `API URL`. The stack creates demo SSM
+parameters at `/marketplace-aggregator/demo-token` and
+`/marketplace-aggregator/webhook-secret`; rotate them in SSM for non-demo use.
+
+Destroy:
+
+```sh
+pnpm destroy
+```
+
+The prototype stack deletes its S3 web bucket and DynamoDB table on destroy.
+
+## Tests
 
 Run all workspace tests:
 
@@ -98,41 +118,31 @@ The web tests use Vitest, React Testing Library, and jsdom. They mock browser
 storage, timers, and API calls, so they do not require the local API or Vite dev
 server to be running.
 
-## AWS Deploy Placeholder
+## API Usage
 
-The one-command deploy entrypoint is present, but AWS orchestration is still a
-placeholder in this phase:
-
-```sh
-pnpm deploy:infra
-```
-
-## Test the Local Demo
-
-Start the full stack first:
+For local API calls, start `pnpm dev:local`, then:
 
 ```sh
-pnpm dev:local
+export API_URL="http://localhost:4000"
+export MOCK_MARKETPLACE_URL="http://localhost:4001"
+export DEMO_TOKEN="demo-token"
 ```
 
-### UI Smoke Test
+For deployed API calls, use the `API URL` printed by `pnpm deploy:infra`:
 
-1. Open `http://localhost:5173`.
-2. Use `demo-token` in the token field.
-3. Create a listing with a title, description, and USD price.
-4. Confirm the listing appears first as `PENDING`, then polling updates it to
-   `PUBLISHED` with a marketplace ID.
-5. Use the mock marketplace panel to trigger `item_sold` and `new_comment`.
-6. Confirm recent activity updates inline on the listing.
-
-### API Smoke Test
+```sh
+export API_URL="https://replace-with-api-id.execute-api.us-west-2.amazonaws.com"
+export API_URL="${API_URL%/}"
+export MOCK_MARKETPLACE_URL="$API_URL"
+export DEMO_TOKEN="demo-token"
+```
 
 Create a listing:
 
 ```sh
-curl -i http://localhost:4000/listings \
+curl -i "$API_URL/listings" \
   -X POST \
-  -H 'Authorization: Bearer demo-token' \
+  -H "Authorization: Bearer $DEMO_TOKEN" \
   -H 'Idempotency-Key: test-listing-1' \
   -H 'Content-Type: application/json' \
   -d '{
@@ -143,66 +153,22 @@ curl -i http://localhost:4000/listings \
   }'
 ```
 
-Copy the returned `listing.id`.
-
-The created listing should include:
-
-- `sellerId: "demo-seller"`
-- `publishState: "PENDING"`
-- `recentActivity: []`
-
-It should not include `marketplaceListingId` until a later publish step assigns
-one. In the full local demo, that publish step runs automatically in the
-background: the local backend publishes to the mock marketplace, the mock
-marketplace sends a signed `listing_published` webhook, and the shared store is
-updated.
-
-Run the same command again with the same `Idempotency-Key`. The API should
-return `200` with the original listing instead of creating a duplicate.
-
 List listings:
 
 ```sh
-curl -i http://localhost:4000/listings \
-  -H 'Authorization: Bearer demo-token'
+curl -i "$API_URL/listings" \
+  -H "Authorization: Bearer $DEMO_TOKEN"
 ```
 
-Listings are returned newest first. Each listing includes inline
-`recentActivity`, so `GET /listings` contains enough data to render the main
-local UI. After the publish webhook is processed, this response should show the
-listing with `publishState: "PUBLISHED"` and `marketplaceListingId`.
-
-Exercise the standalone mock marketplace publish endpoint:
-
-```sh
-curl -i http://localhost:4001/mock-marketplace/listings \
-  -X POST \
-  -H 'Authorization: Bearer demo-token' \
-  -H 'Idempotency-Key: publish-listing-1' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "listingId": "LISTING_ID",
-    "sellerId": "demo-seller",
-    "title": "Desk lamp",
-    "description": "Adjustable task lamp",
-    "price": { "amount": 42, "currency": "USD" },
-    "quantity": 2
-  }'
-```
-
-Replace `LISTING_ID` with the listing id from the create response. The response
-should include `marketplaceListingId`. This endpoint is useful for testing the
-mock marketplace contract and idempotency behavior. In the full local backend,
-it also sends a signed `listing_published` webhook to the webhook receiver, so
-it can update the listings API read model when the receiver shares the same
-in-memory store.
+The created listing starts as `PENDING`. After the async publish step completes,
+`GET /listings` shows it as `PUBLISHED` with a `marketplaceListingId`.
 
 Add mock activity:
 
 ```sh
-curl -i http://localhost:4001/mock-marketplace/events \
+curl -i "$MOCK_MARKETPLACE_URL/mock-marketplace/events" \
   -X POST \
-  -H 'Authorization: Bearer demo-token' \
+  -H "Authorization: Bearer $DEMO_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "type": "new_comment",
@@ -212,32 +178,5 @@ curl -i http://localhost:4001/mock-marketplace/events \
   }'
 ```
 
-Run `GET /listings` again. The listing should include the new item in
-`recentActivity`. In the local demo, the mock marketplace sends a signed webhook
-to `http://localhost:4002/webhooks/mock-marketplace`, and the receiver updates
-the same in-memory store used by the listings API.
-
-## Useful Failure Checks
-
-### Missing Auth
-
-```sh
-curl -i http://localhost:4000/listings
-```
-
-This should return `401` because the demo token is missing.
-
-### Unsupported Mock Event
-
-Replace `LISTING_ID` with an existing listing id:
-
-```sh
-curl -i http://localhost:4001/mock-marketplace/events \
-  -X POST \
-  -H 'Authorization: Bearer demo-token' \
-  -H 'Content-Type: application/json' \
-  -d '{ "type": "price_change_request", "listingId": "LISTING_ID" }'
-```
-
-This should return `400` because the MVP only supports `item_sold` and
-`new_comment`.
+Replace `LISTING_ID` with the listing id from the create response. Run
+`GET /listings` again to see the event in `recentActivity`.

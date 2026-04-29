@@ -7,16 +7,19 @@
     "build": "tsc -p tsconfig.json",
     "cdk": "cdk",
     "synth": "cdk synth",
-    "test": "echo \"No tests yet for @marketplace/infra-cdk\""
+    "test": "vitest run"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.200.0",
     "constructs": "^10.4.0"
   },
   "devDependencies": {
+    "@types/node": "^25.6.0",
     "aws-cdk": "^2.1000.0",
+    "esbuild": "^0.25.0",
     "tsx": "^4.20.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.5"
   }
 }
 
