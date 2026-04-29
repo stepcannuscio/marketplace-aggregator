@@ -1,10 +1,15 @@
 import { z } from "zod";
 
 export const projectName = "marketplace-aggregator";
+export const mockMarketplaceSignatureHeaderName =
+  "x-mock-marketplace-signature";
 
 export const PublishStateSchema = z.enum(["PENDING", "PUBLISHED", "FAILED"]);
 
-export const MockEbayEventTypeSchema = z.enum(["item_sold", "new_comment"]);
+export const MockMarketplaceEventTypeSchema = z.enum([
+  "item_sold",
+  "new_comment",
+]);
 
 export const PriceSchema = z.object({
   amount: z.number().positive(),
@@ -59,52 +64,54 @@ export const CreateListingRequestSchema = z.object({
   quantity: z.number().int().positive().default(1),
 }).strict();
 
-const MockEbayEventBaseSchema = z.object({
+const MockMarketplaceEventBaseSchema = z.object({
   listingId: z.string().min(1),
   eventId: z.string().min(1).optional(),
   occurredAt: IsoDateTimeSchema.optional(),
 }).strict();
 
-export const MockEbayItemSoldEventRequestSchema = MockEbayEventBaseSchema.extend({
-  type: z.literal("item_sold"),
-  quantitySold: z.number().int().positive().default(1),
-  buyerUsername: z.string().min(1).optional(),
-}).strict();
-
-export const MockEbayNewCommentEventRequestSchema = MockEbayEventBaseSchema.extend({
-  type: z.literal("new_comment"),
-  commentText: z.string().min(1),
-  commenterUsername: z.string().min(1).optional(),
-}).strict();
-
-export const MockEbayEventRequestSchema = z.discriminatedUnion("type", [
-  MockEbayItemSoldEventRequestSchema,
-  MockEbayNewCommentEventRequestSchema,
-]);
-
-const MockEbayWebhookBaseSchema = z.object({
-  eventId: z.string().min(1),
-  listingId: z.string().min(1),
-  occurredAt: IsoDateTimeSchema,
-}).strict();
-
-export const MockEbayItemSoldWebhookPayloadSchema =
-  MockEbayWebhookBaseSchema.extend({
+export const MockMarketplaceItemSoldEventRequestSchema =
+  MockMarketplaceEventBaseSchema.extend({
     type: z.literal("item_sold"),
-    quantitySold: z.number().int().positive(),
+    quantitySold: z.number().int().positive().default(1),
     buyerUsername: z.string().min(1).optional(),
   }).strict();
 
-export const MockEbayNewCommentWebhookPayloadSchema =
-  MockEbayWebhookBaseSchema.extend({
+export const MockMarketplaceNewCommentEventRequestSchema =
+  MockMarketplaceEventBaseSchema.extend({
     type: z.literal("new_comment"),
     commentText: z.string().min(1),
     commenterUsername: z.string().min(1).optional(),
   }).strict();
 
-export const MockEbayWebhookPayloadSchema = z.discriminatedUnion("type", [
-  MockEbayItemSoldWebhookPayloadSchema,
-  MockEbayNewCommentWebhookPayloadSchema,
+export const MockMarketplaceEventRequestSchema = z.discriminatedUnion("type", [
+  MockMarketplaceItemSoldEventRequestSchema,
+  MockMarketplaceNewCommentEventRequestSchema,
+]);
+
+const MockMarketplaceWebhookBaseSchema = z.object({
+  eventId: z.string().min(1),
+  listingId: z.string().min(1),
+  occurredAt: IsoDateTimeSchema,
+}).strict();
+
+export const MockMarketplaceItemSoldWebhookPayloadSchema =
+  MockMarketplaceWebhookBaseSchema.extend({
+    type: z.literal("item_sold"),
+    quantitySold: z.number().int().positive(),
+    buyerUsername: z.string().min(1).optional(),
+  }).strict();
+
+export const MockMarketplaceNewCommentWebhookPayloadSchema =
+  MockMarketplaceWebhookBaseSchema.extend({
+    type: z.literal("new_comment"),
+    commentText: z.string().min(1),
+    commenterUsername: z.string().min(1).optional(),
+  }).strict();
+
+export const MockMarketplaceWebhookPayloadSchema = z.discriminatedUnion("type", [
+  MockMarketplaceItemSoldWebhookPayloadSchema,
+  MockMarketplaceNewCommentWebhookPayloadSchema,
 ]);
 
 export const CreateListingResponseSchema = z.object({
@@ -118,11 +125,11 @@ export const ListListingsResponseSchema = z.object({
 export const AcceptedEventSchema = z.object({
   eventId: z.string().min(1),
   listingId: z.string().min(1),
-  type: MockEbayEventTypeSchema,
+  type: MockMarketplaceEventTypeSchema,
   acceptedAt: IsoDateTimeSchema,
 }).strict();
 
-export const MockEbayEventResponseSchema = z.object({
+export const MockMarketplaceEventResponseSchema = z.object({
   acceptedEvent: AcceptedEventSchema,
 }).strict();
 
@@ -137,15 +144,17 @@ export type Price = z.infer<typeof PriceSchema>;
 export type ListingActivity = z.infer<typeof ListingActivitySchema>;
 export type Listing = z.infer<typeof ListingSchema>;
 export type CreateListingRequest = z.infer<typeof CreateListingRequestSchema>;
-export type MockEbayEventRequest = z.infer<typeof MockEbayEventRequestSchema>;
-export type MockEbayWebhookPayload = z.infer<
-  typeof MockEbayWebhookPayloadSchema
+export type MockMarketplaceEventRequest = z.infer<
+  typeof MockMarketplaceEventRequestSchema
+>;
+export type MockMarketplaceWebhookPayload = z.infer<
+  typeof MockMarketplaceWebhookPayloadSchema
 >;
 export type CreateListingResponse = z.infer<typeof CreateListingResponseSchema>;
 export type ListListingsResponse = z.infer<typeof ListListingsResponseSchema>;
 export type AcceptedEvent = z.infer<typeof AcceptedEventSchema>;
-export type MockEbayEventResponse = z.infer<
-  typeof MockEbayEventResponseSchema
+export type MockMarketplaceEventResponse = z.infer<
+  typeof MockMarketplaceEventResponseSchema
 >;
 export type WebhookAcknowledgement = z.infer<
   typeof WebhookAcknowledgementSchema

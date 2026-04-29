@@ -384,7 +384,7 @@ describe("App", () => {
     expect(await screen.findByText("Request failed validation.")).toBeInTheDocument();
   });
 
-  it("sends item_sold mock events and refreshes listings", async () => {
+  it("sends item_sold mock marketplace events and refreshes listings", async () => {
     const user = userEvent.setup();
     const listing = makeListing();
     const soldListing = makeListing({
@@ -408,7 +408,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "item_sold" }));
 
     await screen.findByText("Mock marketplace event accepted.");
-    expect(fetchCall(1)[0]).toBe("/api/mock-ebay/events");
+    expect(fetchCall(1)[0]).toBe("/api/mock-marketplace/events");
     expect(fetchBody(1)).toEqual({
       type: "item_sold",
       listingId: "lst_1",
@@ -418,7 +418,7 @@ describe("App", () => {
     expect(await screen.findByText("Sold 1 item")).toBeInTheDocument();
   });
 
-  it("sends new_comment mock events and clears the comment input", async () => {
+  it("sends new_comment mock marketplace events and clears the comment input", async () => {
     const user = userEvent.setup();
     const listing = makeListing();
     const commentedListing = makeListing({
@@ -454,7 +454,7 @@ describe("App", () => {
     expect(await screen.findByText("New comment: Is delivery available?")).toBeInTheDocument();
   });
 
-  it("does not send blank new_comment events", async () => {
+  it("does not send blank new_comment mock marketplace events", async () => {
     const user = userEvent.setup();
     queueJsonResponses({ body: listResponse([makeListing()]) });
 

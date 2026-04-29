@@ -1,12 +1,12 @@
 {
-  "name": "@marketplace/mock-ebay",
+  "name": "@marketplace/mock-marketplace",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "test": "echo \"No tests yet for @marketplace/mock-ebay\""
+    "test": "echo \"No tests yet for @marketplace/mock-marketplace\""
   },
   "dependencies": {
     "@marketplace/shared": "workspace:*"

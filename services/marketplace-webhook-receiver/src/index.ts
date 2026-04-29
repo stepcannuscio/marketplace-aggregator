@@ -1,6 +1,6 @@
 import { projectName } from "@marketplace/shared";
 
-export const serviceName = "mock-ebay-webhook-receiver";
+export const serviceName = "marketplace-webhook-receiver";
 
 console.log(`${projectName}:${serviceName} scaffold loaded`);
 

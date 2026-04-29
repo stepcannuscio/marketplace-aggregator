@@ -8,16 +8,17 @@ import {
   ListListingsResponseSchema,
   ListingActivitySchema,
   ListingSchema,
-  MockEbayEventRequestSchema,
-  MockEbayEventResponseSchema,
-  MockEbayWebhookPayloadSchema,
+  MockMarketplaceEventRequestSchema,
+  MockMarketplaceEventResponseSchema,
+  MockMarketplaceWebhookPayloadSchema,
   WebhookAcknowledgementSchema,
+  mockMarketplaceSignatureHeaderName,
   projectName,
   type AcceptedEvent,
   type Listing,
   type ListingActivity,
-  type MockEbayEventRequest,
-  type MockEbayWebhookPayload,
+  type MockMarketplaceEventRequest,
+  type MockMarketplaceWebhookPayload,
 } from "@marketplace/shared";
 
 export const serviceName = "listings-api";
@@ -25,7 +26,7 @@ export const serviceName = "listings-api";
 const port = Number.parseInt(process.env.PORT ?? "4000", 10);
 const demoToken = process.env.DEMO_TOKEN ?? "demo-token";
 const webhookSecret =
-  process.env.MOCK_EBAY_WEBHOOK_SECRET ?? "local-webhook-secret";
+  process.env.MOCK_MARKETPLACE_WEBHOOK_SECRET ?? "local-webhook-secret";
 const demoSellerId = "demo-seller";
 const recentActivityLimit = 10;
 
@@ -158,8 +159,8 @@ function buildListing(body: unknown) {
 }
 
 function buildWebhookPayload(
-  eventRequest: MockEbayEventRequest,
-): MockEbayWebhookPayload {
+  eventRequest: MockMarketplaceEventRequest,
+): MockMarketplaceWebhookPayload {
   const basePayload = {
     eventId: eventRequest.eventId ?? `evt_${randomUUID()}`,
     listingId: eventRequest.listingId,
@@ -167,7 +168,7 @@ function buildWebhookPayload(
   };
 
   if (eventRequest.type === "item_sold") {
-    return MockEbayWebhookPayloadSchema.parse({
+    return MockMarketplaceWebhookPayloadSchema.parse({
       ...basePayload,
       type: "item_sold",
       quantitySold: eventRequest.quantitySold,
@@ -175,7 +176,7 @@ function buildWebhookPayload(
     });
   }
 
-  return MockEbayWebhookPayloadSchema.parse({
+  return MockMarketplaceWebhookPayloadSchema.parse({
     ...basePayload,
     type: "new_comment",
     commentText: eventRequest.commentText,
@@ -183,7 +184,9 @@ function buildWebhookPayload(
   });
 }
 
-function activityFromWebhook(payload: MockEbayWebhookPayload): ListingActivity {
+function activityFromWebhook(
+  payload: MockMarketplaceWebhookPayload,
+): ListingActivity {
   const baseActivity = {
     id: `act_${randomUUID()}`,
     eventId: payload.eventId,
@@ -212,7 +215,7 @@ function activityFromWebhook(payload: MockEbayWebhookPayload): ListingActivity {
   };
 }
 
-function applyWebhookPayload(payload: MockEbayWebhookPayload) {
+function applyWebhookPayload(payload: MockMarketplaceWebhookPayload) {
   if (processedWebhookEventIds.has(payload.eventId)) {
     return { duplicate: true };
   }
@@ -297,12 +300,12 @@ function handleListListings(response: ServerResponse) {
   sendJson(response, 200, responseBody);
 }
 
-async function handleMockEbayEvent(
+async function handleMockMarketplaceEvent(
   request: IncomingMessage,
   response: ServerResponse,
 ) {
   const body = await readJson(request);
-  const eventRequest = MockEbayEventRequestSchema.parse(body);
+  const eventRequest = MockMarketplaceEventRequestSchema.parse(body);
 
   if (!listings.has(eventRequest.listingId)) {
     sendError(response, 404, "listing_not_found", "Listing not found.");
@@ -322,7 +325,7 @@ async function handleMockEbayEvent(
   sendJson(
     response,
     202,
-    MockEbayEventResponseSchema.parse({
+    MockMarketplaceEventResponseSchema.parse({
       acceptedEvent,
     }),
   );
@@ -333,14 +336,14 @@ async function handleWebhook(
   response: ServerResponse,
 ) {
   const rawBody = await readBody(request);
-  const signature = getHeader(request, "x-mock-ebay-signature");
+  const signature = getHeader(request, mockMarketplaceSignatureHeaderName);
 
   if (!verifyWebhookSignature(rawBody, signature)) {
     sendError(response, 401, "invalid_signature", "Invalid webhook signature.");
     return;
   }
 
-  const payload = MockEbayWebhookPayloadSchema.parse(
+  const payload = MockMarketplaceWebhookPayloadSchema.parse(
     JSON.parse(rawBody.toString("utf8")) as unknown,
   );
   const result = applyWebhookPayload(payload);
@@ -369,7 +372,8 @@ async function handleRequest(
     const method = request.method ?? "GET";
     const path = new URL(request.url ?? "/", `http://${request.headers.host}`)
       .pathname;
-    const isWebhookRoute = method === "POST" && path === "/webhooks/mock-ebay";
+    const isWebhookRoute =
+      method === "POST" && path === "/webhooks/mock-marketplace";
 
     if (!isWebhookRoute && !isAuthorized(request)) {
       sendError(response, 401, "unauthorized", "Invalid demo token.");
@@ -386,8 +390,8 @@ async function handleRequest(
       return;
     }
 
-    if (method === "POST" && path === "/mock-ebay/events") {
-      await handleMockEbayEvent(request, response);
+    if (method === "POST" && path === "/mock-marketplace/events") {
+      await handleMockMarketplaceEvent(request, response);
       return;
     }
 
@@ -418,6 +422,8 @@ const server = createServer((request, response) => {
 });
 
 server.listen(port, () => {
-  console.log(`${projectName}:${serviceName} listening on http://localhost:${port}`);
+  console.log(
+    `${projectName}:${serviceName} listening on http://localhost:${port}`,
+  );
   console.log(`Demo token: ${demoToken}`);
 });

@@ -156,7 +156,7 @@ local UI.
 Add mock activity:
 
 ```sh
-curl -i http://localhost:4000/mock-ebay/events \
+curl -i http://localhost:4000/mock-marketplace/events \
   -X POST \
   -H 'Authorization: Bearer demo-token' \
   -H 'Content-Type: application/json' \
@@ -187,7 +187,7 @@ This should return `401` because the demo token is missing.
 Replace `LISTING_ID` with an existing listing id:
 
 ```sh
-curl -i http://localhost:4000/mock-ebay/events \
+curl -i http://localhost:4000/mock-marketplace/events \
   -X POST \
   -H 'Authorization: Bearer demo-token' \
   -H 'Content-Type: application/json' \

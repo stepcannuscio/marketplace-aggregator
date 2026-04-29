@@ -100,7 +100,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  services/mock-ebay:
+  services/marketplace-publisher:
     dependencies:
       '@marketplace/shared':
         specifier: workspace:*
@@ -113,7 +113,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  services/mock-ebay-listing-sender:
+  services/marketplace-webhook-receiver:
     dependencies:
       '@marketplace/shared':
         specifier: workspace:*
@@ -126,7 +126,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  services/mock-ebay-webhook-receiver:
+  services/mock-marketplace:
     dependencies:
       '@marketplace/shared':
         specifier: workspace:*

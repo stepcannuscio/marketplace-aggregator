@@ -9,7 +9,7 @@ import {
   type Listing,
   type ListingActivity,
   type ListListingsResponse,
-  type MockEbayEventRequest,
+  type MockMarketplaceEventRequest,
 } from "@marketplace/shared";
 
 const tokenStorageKey = "marketplace-demo-token";
@@ -251,7 +251,7 @@ export function App() {
 
   const sendMockEvent = async (
     listingId: string,
-    eventRequest: MockEbayEventRequest,
+    eventRequest: MockMarketplaceEventRequest,
   ) => {
     if (!trimmedToken) {
       setRequestState((current) => ({
@@ -269,7 +269,7 @@ export function App() {
     }));
 
     try {
-      await fetch("/api/mock-ebay/events", {
+      await fetch("/api/mock-marketplace/events", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${trimmedToken}`,
@@ -358,7 +358,7 @@ export function App() {
         <form className="panel create-panel" onSubmit={createListing}>
           <div className="panel-heading">
             <h2>Create listing</h2>
-            <p>Creates one local mock-ebay listing with quantity 1.</p>
+            <p>Creates one local mock marketplace listing with quantity 1.</p>
           </div>
           <label>
             <span>Title</span>
@@ -483,7 +483,7 @@ export function App() {
                   <section className="mock-panel">
                     <div>
                       <h4>Mock marketplace</h4>
-                      <p>Trigger supported mock-ebay events for this listing.</p>
+                      <p>Trigger supported mock marketplace events for this listing.</p>
                     </div>
                     <div className="mock-actions">
                       <button

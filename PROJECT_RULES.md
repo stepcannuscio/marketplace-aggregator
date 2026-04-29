@@ -6,7 +6,7 @@ agent handoff context.
 ## Product Shape
 
 - Build from scratch with a local-first workflow.
-- The prototype targets a single mocked marketplace: `mock-ebay`.
+- The prototype targets a single mocked marketplace: `mock-marketplace`.
 - The evaluator path is: create listing -> async outbound send -> signed
   webhook -> updated listing activity.
 - The MVP UI is intentionally plain and browser-driven.
@@ -22,11 +22,12 @@ agent handoff context.
 ## Service Names
 
 - `listings-api`
-- `mock-ebay`
-- `mock-ebay-listing-sender`
-- `mock-ebay-webhook-receiver`
+- `mock-marketplace`
+- `marketplace-publisher`
+- `marketplace-webhook-receiver`
 
-Avoid alternative names like `publisher` or generic `webhook-receiver`.
+Avoid retired marketplace-specific service names or generic names like
+`webhook-receiver`.
 
 ## MVP Scope
 
@@ -43,8 +44,8 @@ Avoid alternative names like `publisher` or generic `webhook-receiver`.
 
 - MVP write endpoint: `POST /listings`
 - MVP read endpoint: `GET /listings`
-- Mock event trigger endpoint: `POST /mock-ebay/events`
-- Signed webhook endpoint: `POST /webhooks/mock-ebay`
+- Mock event trigger endpoint: `POST /mock-marketplace/events`
+- Signed webhook endpoint: `POST /webhooks/mock-marketplace`
 - Do not add other public endpoints in MVP unless these rules are updated.
 
 ## Read Model
