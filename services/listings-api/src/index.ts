@@ -1,12 +1,28 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { pathToFileURL, URL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import {
+  apiGatewayEventToCoreRequest,
+  coreResponseToApiGatewayResult,
   CreateListingResponseSchema,
+  errorResponse,
+  getIdempotencyKey,
+  isAuthorized,
+  jsonResponse,
   ListListingsResponseSchema,
+  parseJsonBody,
   projectName,
+  routeErrorResponse,
+  type ApiGatewayProxyEventLike,
+  type ApiGatewayProxyResultLike,
+  type CoreHttpRequest,
+  type CoreHttpResponse,
   type Listing,
 } from "@marketplace/shared";
+import {
+  nodeRequestToCoreRequest,
+  sendCoreResponse,
+} from "@marketplace/shared/http-node";
 import {
   createInMemoryListingStore,
   type ListingStore,
@@ -34,106 +50,38 @@ export interface StartListingsApiOptions {
   afterListingCreated?: (listing: Listing) => void | Promise<void>;
 }
 
-function getHeader(request: IncomingMessage, name: string) {
-  const value = request.headers[name.toLowerCase()];
-
-  return Array.isArray(value) ? value[0] : value;
-}
-
-function sendJson(response: ServerResponse, statusCode: number, body: unknown) {
-  response.writeHead(statusCode, {
-    "content-type": "application/json; charset=utf-8",
-  });
-  response.end(JSON.stringify(body));
-}
-
-function sendError(
-  response: ServerResponse,
-  statusCode: number,
-  code: string,
-  message: string,
-) {
-  sendJson(response, statusCode, {
-    error: {
-      code,
-      message,
-    },
-  });
-}
-
-function readBody(request: IncomingMessage) {
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-
-    request.on("data", (chunk: Buffer | string) => {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    });
-
-    request.on("end", () => resolve(Buffer.concat(chunks)));
-    request.on("error", reject);
-  });
-}
-
-async function readJson(request: IncomingMessage) {
-  const rawBody = await readBody(request);
-  const text = rawBody.toString("utf8");
-
-  if (text.trim().length === 0) {
-    return {};
-  }
-
-  return JSON.parse(text) as unknown;
-}
-
-function isAuthorized(request: IncomingMessage, demoToken: string) {
-  return getHeader(request, "authorization") === `Bearer ${demoToken}`;
-}
-
-function parsePath(request: IncomingMessage) {
-  return new URL(request.url ?? "/", `http://${request.headers.host}`).pathname;
-}
-
-function isValidationError(error: unknown) {
-  return error instanceof Error && error.name === "ZodError";
-}
-
-export function createListingsApiHandler(options: ListingsApiOptions) {
+export function createListingsApiCoreHandler(options: ListingsApiOptions) {
   const demoToken = options.demoToken ?? defaultDemoToken;
 
   return async function handleRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-  ) {
+    request: CoreHttpRequest,
+  ): Promise<CoreHttpResponse> {
     try {
-      const method = request.method ?? "GET";
-      const path = parsePath(request);
+      const method = request.method;
+      const path = request.path;
 
-      if (!isAuthorized(request, demoToken)) {
-        sendError(response, 401, "unauthorized", "Invalid demo token.");
-        return;
+      if (!isAuthorized(request.headers, demoToken)) {
+        return errorResponse(401, "unauthorized", "Invalid demo token.");
       }
 
       if (method === "POST" && path === "/listings") {
-        const idempotencyKey = getHeader(request, "idempotency-key");
+        const idempotencyKey = getIdempotencyKey(request.headers);
 
         if (!idempotencyKey) {
-          sendError(
-            response,
+          return errorResponse(
             400,
             "missing_idempotency_key",
             "POST /listings requires an Idempotency-Key header.",
           );
-          return;
         }
 
-        const body = await readJson(request);
+        const body = parseJsonBody(request.body);
         const result = await options.store.createListing({
           idempotencyKey,
           body,
         });
 
-        sendJson(
-          response,
+        const apiResponse = jsonResponse(
           result.created ? 201 : 200,
           CreateListingResponseSchema.parse({
             listing: result.listing,
@@ -147,37 +95,50 @@ export function createListingsApiHandler(options: ListingsApiOptions) {
             },
           );
         }
-        return;
+        return apiResponse;
       }
 
       if (method === "GET" && path === "/listings") {
         const result = await options.store.listListings();
 
-        sendJson(
-          response,
+        return jsonResponse(
           200,
           ListListingsResponseSchema.parse({
             listings: result.listings,
           }),
         );
-        return;
       }
 
-      sendError(response, 404, "not_found", "Route not found.");
+      return errorResponse(404, "not_found", "Route not found.");
     } catch (error) {
-      if (error instanceof SyntaxError) {
-        sendError(response, 400, "invalid_json", "Request body must be JSON.");
-        return;
-      }
-
-      if (isValidationError(error)) {
-        sendError(response, 400, "invalid_request", "Request failed validation.");
-        return;
-      }
-
-      console.error(error);
-      sendError(response, 500, "internal_error", "Unexpected server error.");
+      return routeErrorResponse(error);
     }
+  };
+}
+
+export function createListingsApiHandler(options: ListingsApiOptions) {
+  const coreHandler = createListingsApiCoreHandler(options);
+
+  return async function handleNodeRequest(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ) {
+    sendCoreResponse(
+      response,
+      await coreHandler(await nodeRequestToCoreRequest(request)),
+    );
+  };
+}
+
+export function createListingsApiLambdaHandler(options: ListingsApiOptions) {
+  const coreHandler = createListingsApiCoreHandler(options);
+
+  return async function handleLambdaRequest(
+    event: ApiGatewayProxyEventLike,
+  ): Promise<ApiGatewayProxyResultLike> {
+    return coreResponseToApiGatewayResult(
+      await coreHandler(apiGatewayEventToCoreRequest(event)),
+    );
   };
 }
 
@@ -214,6 +175,19 @@ export function startListingsApi(options: StartListingsApiOptions = {}) {
 
   return server;
 }
+
+/**
+ * Local/demo placeholder until Phase 2 adds shared AWS persistence.
+ * Real Lambda wiring should prefer createListingsApiLambdaHandler with an
+ * explicit production store.
+ */
+export const listingsApiLambdaHandler = createListingsApiLambdaHandler({
+  demoToken: process.env.DEMO_TOKEN ?? defaultDemoToken,
+  store: createInMemoryListingStore({
+    sellerId: demoSellerId,
+    recentActivityLimit,
+  }),
+});
 
 function isMainModule() {
   return (

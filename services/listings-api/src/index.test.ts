@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createInMemoryListingStore,
   createListingsApiHandler,
+  createListingsApiLambdaHandler,
   createListingsApiServer,
   serviceName,
   startListingsApi,
@@ -163,6 +164,52 @@ describe("listings API", () => {
         {
           id: "lst_1",
           title: "Desk lamp",
+        },
+      ],
+    });
+  });
+
+  it("handles equivalent listing routes through the Lambda adapter", async () => {
+    const handler = createListingsApiLambdaHandler({
+      demoToken,
+      store: createInMemoryListingStore({
+        now: () => "2026-01-01T00:00:00.000Z",
+        idGenerators: {
+          listingId: () => "lst_lambda",
+        },
+      }),
+    });
+
+    const createResponse = await handler({
+      httpMethod: "POST",
+      path: "/listings",
+      headers: {
+        Authorization: `Bearer ${demoToken}`,
+        "Idempotency-Key": "lambda-create-once",
+      },
+      body: JSON.stringify(createBody("Lambda lamp")),
+    });
+    const listResponse = await handler({
+      httpMethod: "GET",
+      path: "/listings",
+      headers: {
+        Authorization: `Bearer ${demoToken}`,
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+    expect(JSON.parse(createResponse.body)).toMatchObject({
+      listing: {
+        id: "lst_lambda",
+        title: "Lambda lamp",
+      },
+    });
+    expect(listResponse.statusCode).toBe(200);
+    expect(JSON.parse(listResponse.body)).toMatchObject({
+      listings: [
+        {
+          id: "lst_lambda",
+          title: "Lambda lamp",
         },
       ],
     });

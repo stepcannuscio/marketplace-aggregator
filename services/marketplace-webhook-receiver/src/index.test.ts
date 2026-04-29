@@ -7,6 +7,7 @@ import { mockMarketplaceSignatureHeaderName } from "@marketplace/shared";
 
 import {
   createWebhookReceiverHandler,
+  createWebhookReceiverLambdaHandler,
   signMockMarketplaceWebhook,
 } from "./index.js";
 
@@ -152,6 +153,51 @@ describe("marketplace webhook receiver", () => {
             {
               eventId: "evt_sale",
               type: "item_sold",
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("handles equivalent signed webhooks through the Lambda adapter", async () => {
+    const store = createDeterministicStore();
+    const created = await store.createListing({
+      idempotencyKey: "lambda-create-once",
+      body: createBody("Lambda lamp"),
+    });
+    const handler = createWebhookReceiverLambdaHandler({
+      store,
+      webhookSecret,
+    });
+    const rawBody = JSON.stringify({
+      eventId: "evt_lambda",
+      listingId: created.listing.id,
+      occurredAt: "2026-01-02T00:00:00.000Z",
+      type: "new_comment",
+      commentText: "Still available?",
+    });
+
+    const response = await handler({
+      httpMethod: "POST",
+      path: "/webhooks/mock-marketplace",
+      headers: signedHeaders(rawBody),
+      body: rawBody,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({
+      received: true,
+      duplicate: false,
+      eventId: "evt_lambda",
+    });
+    await expect(store.listListings()).resolves.toMatchObject({
+      listings: [
+        {
+          recentActivity: [
+            {
+              eventId: "evt_lambda",
+              type: "new_comment",
             },
           ],
         },

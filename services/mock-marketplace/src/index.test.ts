@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { mockMarketplaceSignatureHeaderName } from "@marketplace/shared";
 
-import { createMockMarketplaceHandler } from "./index.js";
+import {
+  createMockMarketplaceHandler,
+  createMockMarketplaceLambdaHandler,
+} from "./index.js";
 
 const demoToken = "test-token";
 const webhookSecret = "test-secret";
@@ -270,6 +273,51 @@ describe("mock marketplace API", () => {
       type: "new_comment",
       commentText: "Is pickup available?",
     });
+  });
+
+  it("handles equivalent mock event routes through the Lambda adapter", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          received: true,
+          duplicate: false,
+          eventId: "evt_lambda",
+        }),
+        { status: 200 },
+      ),
+    );
+    const handler = createMockMarketplaceLambdaHandler({
+      demoToken,
+      webhookSecret,
+      webhookUrl,
+      now: () => "2026-01-02T00:00:00.000Z",
+      fetchImpl,
+    });
+
+    const response = await handler({
+      httpMethod: "POST",
+      path: "/mock-marketplace/events",
+      headers: {
+        Authorization: `Bearer ${demoToken}`,
+      },
+      body: JSON.stringify({
+        type: "item_sold",
+        eventId: "evt_lambda",
+        listingId: "lst_1",
+        quantitySold: 1,
+      }),
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(JSON.parse(response.body)).toEqual({
+      acceptedEvent: {
+        eventId: "evt_lambda",
+        listingId: "lst_1",
+        type: "item_sold",
+        acceptedAt: "2026-01-02T00:00:00.000Z",
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("relays webhook receiver errors for missing listings", async () => {

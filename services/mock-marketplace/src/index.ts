@@ -1,19 +1,36 @@
-import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pathToFileURL, URL } from "node:url";
 
-import { buildWebhookPayload } from "@marketplace/local-store";
 import {
+  apiGatewayEventToCoreRequest,
+  buildMockMarketplaceListingPublishedWebhookPayload,
+  buildMockMarketplaceWebhookPayload,
+  coreResponseToApiGatewayResult,
+  errorResponse,
+  getIdempotencyKey,
+  isAuthorized,
+  jsonResponse,
   MockMarketplaceEventRequestSchema,
   MockMarketplaceEventResponseSchema,
   MockMarketplaceListingRequestSchema,
   MockMarketplaceListingResponseSchema,
-  MockMarketplaceWebhookPayloadSchema,
   mockMarketplaceSignatureHeaderName,
+  parseJsonBody,
   projectName,
+  routeErrorResponse,
+  marketplaceListingIdFor,
   type AcceptedEvent,
+  type ApiGatewayProxyEventLike,
+  type ApiGatewayProxyResultLike,
+  type CoreHttpRequest,
+  type CoreHttpResponse,
   type MockMarketplaceWebhookPayload,
 } from "@marketplace/shared";
+import { signMockMarketplaceWebhook } from "@marketplace/shared/hmac";
+import {
+  nodeRequestToCoreRequest,
+  sendCoreResponse,
+} from "@marketplace/shared/http-node";
 
 export const serviceName = "mock-marketplace";
 
@@ -41,77 +58,6 @@ interface PublishedListing {
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function getHeader(request: IncomingMessage, name: string) {
-  const value = request.headers[name.toLowerCase()];
-
-  return Array.isArray(value) ? value[0] : value;
-}
-
-function sendJson(response: ServerResponse, statusCode: number, body: unknown) {
-  response.writeHead(statusCode, {
-    "content-type": "application/json; charset=utf-8",
-  });
-  response.end(JSON.stringify(body));
-}
-
-function sendError(
-  response: ServerResponse,
-  statusCode: number,
-  code: string,
-  message: string,
-) {
-  sendJson(response, statusCode, {
-    error: {
-      code,
-      message,
-    },
-  });
-}
-
-function readBody(request: IncomingMessage) {
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-
-    request.on("data", (chunk: Buffer | string) => {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    });
-
-    request.on("end", () => resolve(Buffer.concat(chunks)));
-    request.on("error", reject);
-  });
-}
-
-async function readJson(request: IncomingMessage) {
-  const rawBody = await readBody(request);
-  const text = rawBody.toString("utf8");
-
-  if (text.trim().length === 0) {
-    return {};
-  }
-
-  return JSON.parse(text) as unknown;
-}
-
-function parsePath(request: IncomingMessage) {
-  return new URL(request.url ?? "/", `http://${request.headers.host}`).pathname;
-}
-
-function isAuthorized(request: IncomingMessage, demoToken: string) {
-  return getHeader(request, "authorization") === `Bearer ${demoToken}`;
-}
-
-function isValidationError(error: unknown) {
-  return error instanceof Error && error.name === "ZodError";
-}
-
-function marketplaceListingIdFor(listingId: string) {
-  return `mock_${listingId}`;
-}
-
-function signMockMarketplaceWebhook(rawBody: Buffer | string, secret: string) {
-  return `sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`;
 }
 
 async function parseResponseBody(response: Response) {
@@ -153,20 +99,49 @@ async function deliverSignedWebhook(
   };
 }
 
-function buildListingPublishedWebhookPayload(
+async function deliverPublishWebhookAndRespond(
   publishedListing: PublishedListing,
-  options: { now: () => string },
-): MockMarketplaceWebhookPayload {
-  return MockMarketplaceWebhookPayloadSchema.parse({
-    eventId: `publish_${publishedListing.marketplaceListingId}`,
-    listingId: publishedListing.listingId,
-    occurredAt: options.now(),
-    type: "listing_published",
-    marketplaceListingId: publishedListing.marketplaceListingId,
+  options: {
+    duplicate: boolean;
+    fetchImpl: typeof fetch;
+    now: () => string;
+    webhookSecret: string;
+    webhookUrl: string;
+  },
+) {
+  const payload = buildMockMarketplaceListingPublishedWebhookPayload(
+    publishedListing,
+    {
+      now: options.now,
+    },
+  );
+  const webhookDelivery = await deliverSignedWebhook(payload, {
+    fetchImpl: options.fetchImpl,
+    webhookSecret: options.webhookSecret,
+    webhookUrl: options.webhookUrl,
   });
+
+  if (!webhookDelivery.ok) {
+    return jsonResponse(webhookDelivery.status, webhookDelivery.body ?? {
+      error: {
+        code: "webhook_delivery_failed",
+        message: "Webhook receiver rejected the event.",
+      },
+    });
+  }
+
+  return jsonResponse(
+    options.duplicate ? 200 : 201,
+    MockMarketplaceListingResponseSchema.parse({
+      marketplaceListingId: publishedListing.marketplaceListingId,
+      duplicate: options.duplicate,
+    }),
+  );
 }
 
-export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {}) {
+export function createMockMarketplaceCoreHandler(
+  options: MockMarketplaceOptions = {},
+) {
   const demoToken = options.demoToken ?? defaultDemoToken;
   const webhookSecret = options.webhookSecret ?? defaultWebhookSecret;
   const webhookUrl = (options.webhookUrl ?? defaultWebhookUrl).toString();
@@ -175,63 +150,38 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
   const listingsByIdempotencyKey = new Map<string, PublishedListing>();
 
   return async function handleRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-  ) {
+    request: CoreHttpRequest,
+  ): Promise<CoreHttpResponse> {
     try {
-      const method = request.method ?? "GET";
-      const path = parsePath(request);
+      const method = request.method;
+      const path = request.path;
 
-      if (!isAuthorized(request, demoToken)) {
-        sendError(response, 401, "unauthorized", "Invalid demo token.");
-        return;
+      if (!isAuthorized(request.headers, demoToken)) {
+        return errorResponse(401, "unauthorized", "Invalid demo token.");
       }
 
       if (method === "POST" && path === "/mock-marketplace/listings") {
-        const idempotencyKey = getHeader(request, "idempotency-key");
+        const idempotencyKey = getIdempotencyKey(request.headers);
 
         if (!idempotencyKey) {
-          sendError(
-            response,
+          return errorResponse(
             400,
             "missing_idempotency_key",
             "POST /mock-marketplace/listings requires an Idempotency-Key header.",
           );
-          return;
         }
 
-        const body = await readJson(request);
+        const body = parseJsonBody(request.body);
         const existingListing = listingsByIdempotencyKey.get(idempotencyKey);
 
         if (existingListing) {
-          const payload = buildListingPublishedWebhookPayload(existingListing, {
-            now: getNow,
-          });
-          const webhookDelivery = await deliverSignedWebhook(payload, {
+          return deliverPublishWebhookAndRespond(existingListing, {
+            duplicate: true,
             fetchImpl,
+            now: getNow,
             webhookSecret,
             webhookUrl,
           });
-
-          if (!webhookDelivery.ok) {
-            sendJson(response, webhookDelivery.status, webhookDelivery.body ?? {
-              error: {
-                code: "webhook_delivery_failed",
-                message: "Webhook receiver rejected the event.",
-              },
-            });
-            return;
-          }
-
-          sendJson(
-            response,
-            200,
-            MockMarketplaceListingResponseSchema.parse({
-              marketplaceListingId: existingListing.marketplaceListingId,
-              duplicate: true,
-            }),
-          );
-          return;
         }
 
         const listingRequest = MockMarketplaceListingRequestSchema.parse(body);
@@ -241,41 +191,20 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
         };
 
         listingsByIdempotencyKey.set(idempotencyKey, publishedListing);
-        const payload = buildListingPublishedWebhookPayload(publishedListing, {
-          now: getNow,
-        });
-        const webhookDelivery = await deliverSignedWebhook(payload, {
+        return deliverPublishWebhookAndRespond(publishedListing, {
+          duplicate: false,
           fetchImpl,
+          now: getNow,
           webhookSecret,
           webhookUrl,
         });
-
-        if (!webhookDelivery.ok) {
-          sendJson(response, webhookDelivery.status, webhookDelivery.body ?? {
-            error: {
-              code: "webhook_delivery_failed",
-              message: "Webhook receiver rejected the event.",
-            },
-          });
-          return;
-        }
-
-        sendJson(
-          response,
-          201,
-          MockMarketplaceListingResponseSchema.parse({
-            marketplaceListingId: publishedListing.marketplaceListingId,
-            duplicate: false,
-          }),
-        );
-        return;
       }
 
       if (method === "POST" && path === "/mock-marketplace/events") {
         const eventRequest = MockMarketplaceEventRequestSchema.parse(
-          await readJson(request),
+          parseJsonBody(request.body),
         );
-        const payload = buildWebhookPayload(eventRequest, {
+        const payload = buildMockMarketplaceWebhookPayload(eventRequest, {
           now: getNow,
         });
         const webhookDelivery = await deliverSignedWebhook(payload, {
@@ -285,13 +214,12 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
         });
 
         if (!webhookDelivery.ok) {
-          sendJson(response, webhookDelivery.status, webhookDelivery.body ?? {
+          return jsonResponse(webhookDelivery.status, webhookDelivery.body ?? {
             error: {
               code: "webhook_delivery_failed",
               message: "Webhook receiver rejected the event.",
             },
           });
-          return;
         }
 
         const acceptedEvent: AcceptedEvent = {
@@ -301,31 +229,46 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
           acceptedAt: getNow(),
         };
 
-        sendJson(
-          response,
+        return jsonResponse(
           202,
           MockMarketplaceEventResponseSchema.parse({
             acceptedEvent,
           }),
         );
-        return;
       }
 
-      sendError(response, 404, "not_found", "Route not found.");
+      return errorResponse(404, "not_found", "Route not found.");
     } catch (error) {
-      if (error instanceof SyntaxError) {
-        sendError(response, 400, "invalid_json", "Request body must be JSON.");
-        return;
-      }
-
-      if (isValidationError(error)) {
-        sendError(response, 400, "invalid_request", "Request failed validation.");
-        return;
-      }
-
-      console.error(error);
-      sendError(response, 500, "internal_error", "Unexpected server error.");
+      return routeErrorResponse(error);
     }
+  };
+}
+
+export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {}) {
+  const coreHandler = createMockMarketplaceCoreHandler(options);
+
+  return async function handleNodeRequest(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ) {
+    sendCoreResponse(
+      response,
+      await coreHandler(await nodeRequestToCoreRequest(request)),
+    );
+  };
+}
+
+export function createMockMarketplaceLambdaHandler(
+  options: MockMarketplaceOptions = {},
+) {
+  const coreHandler = createMockMarketplaceCoreHandler(options);
+
+  return async function handleLambdaRequest(
+    event: ApiGatewayProxyEventLike,
+  ): Promise<ApiGatewayProxyResultLike> {
+    return coreResponseToApiGatewayResult(
+      await coreHandler(apiGatewayEventToCoreRequest(event)),
+    );
   };
 }
 
@@ -362,6 +305,19 @@ export function startMockMarketplace(options: StartMockMarketplaceOptions = {}) 
 
   return server;
 }
+
+/**
+ * Local/demo placeholder until Phase 2 adds deployed webhook wiring.
+ * Real Lambda wiring should prefer createMockMarketplaceLambdaHandler with
+ * explicit production dependencies.
+ */
+export const mockMarketplaceLambdaHandler = createMockMarketplaceLambdaHandler({
+  demoToken: process.env.DEMO_TOKEN ?? defaultDemoToken,
+  webhookSecret:
+    process.env.MOCK_MARKETPLACE_WEBHOOK_SECRET ?? defaultWebhookSecret,
+  webhookUrl:
+    process.env.MOCK_MARKETPLACE_WEBHOOK_URL ?? defaultWebhookUrl,
+});
 
 function isMainModule() {
   return (

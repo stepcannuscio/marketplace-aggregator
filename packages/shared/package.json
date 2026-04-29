@@ -7,14 +7,24 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./hmac": {
+      "types": "./dist/hmac.d.ts",
+      "default": "./dist/hmac.js"
+    },
+    "./http-node": {
+      "types": "./dist/http-node.d.ts",
+      "default": "./dist/http-node.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "echo \"No tests yet for @marketplace/shared\""
+    "test": "vitest run src"
   },
   "devDependencies": {
-    "typescript": "^5.9.3"
+    "@types/node": "^25.6.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.5"
   },
   "dependencies": {
     "zod": "^4.3.6"

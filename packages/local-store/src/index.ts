@@ -1,20 +1,22 @@
 import {
-  CreateListingRequestSchema,
-  ListingActivitySchema,
-  ListingSchema,
-  MockMarketplaceItemSoldWebhookPayloadSchema,
-  MockMarketplaceNewCommentWebhookPayloadSchema,
+  activityFromWebhook,
+  applyPublishCompletionToListing,
+  applyWebhookActivityToListing,
+  buildListing,
+  buildMockMarketplaceWebhookPayload,
+  defaultIdGenerator,
+  defaultRecentActivityLimit,
+  defaultSellerId,
+  hasProcessedWebhookEvent,
+  listingForResponse,
+  listingsForResponse,
+  nowIso,
+  type MockMarketplaceWebhookPayload,
   type Listing,
   type ListingActivity,
-  type MockMarketplaceEventRequest,
-  type MockMarketplaceWebhookPayload,
+  type StoreClock,
+  type StoreIdGenerator,
 } from "@marketplace/shared";
-
-const defaultSellerId = "demo-seller";
-const defaultRecentActivityLimit = 10;
-
-export type StoreClock = () => string;
-export type StoreIdGenerator = () => string;
 
 export interface LocalStoreIdGenerators {
   listingId: StoreIdGenerator;
@@ -42,11 +44,6 @@ export interface CreateListingResult {
 export interface ListListingsResult {
   listings: Listing[];
 }
-
-type MarketplaceActivityWebhookPayload = Extract<
-  MockMarketplaceWebhookPayload,
-  { type: "item_sold" | "new_comment" }
->;
 
 export type RecordWebhookPayloadResult =
   | {
@@ -79,20 +76,12 @@ interface StoredListing {
   insertionOrder: number;
 }
 
-function defaultIdGenerator(prefix: string) {
-  return () => `${prefix}_${globalThis.crypto.randomUUID()}`;
-}
-
-function defaultNow() {
-  return new Date().toISOString();
-}
-
 function resolveStoreOptions(options: InMemoryListingStoreOptions = {}) {
   return {
     sellerId: options.sellerId ?? defaultSellerId,
     recentActivityLimit:
       options.recentActivityLimit ?? defaultRecentActivityLimit,
-    now: options.now ?? defaultNow,
+    now: options.now ?? nowIso,
     idGenerators: {
       listingId: options.idGenerators?.listingId ?? defaultIdGenerator("lst"),
       activityId: options.idGenerators?.activityId ?? defaultIdGenerator("act"),
@@ -101,178 +90,15 @@ function resolveStoreOptions(options: InMemoryListingStoreOptions = {}) {
   };
 }
 
-export function sortRecentActivity(
-  activity: readonly ListingActivity[],
-  limit = defaultRecentActivityLimit,
-): ListingActivity[] {
-  return [...activity]
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
-    .slice(0, limit);
-}
-
-export function listingForResponse(
-  listing: Listing,
-  options: { recentActivityLimit?: number } = {},
-): Listing {
-  return ListingSchema.parse({
-    ...listing,
-    recentActivity: sortRecentActivity(
-      listing.recentActivity,
-      options.recentActivityLimit,
-    ),
-  });
-}
-
-export function listingsForResponse(
-  listings: readonly Listing[],
-  options: {
-    insertionOrderForListing?: (listingId: string) => number | undefined;
-    recentActivityLimit?: number;
-  } = {},
-): Listing[] {
-  return [...listings]
-    .sort((left, right) => {
-      const createdAtComparison = right.createdAt.localeCompare(left.createdAt);
-
-      if (createdAtComparison !== 0) {
-        return createdAtComparison;
-      }
-
-      return (
-        (options.insertionOrderForListing?.(right.id) ?? 0) -
-        (options.insertionOrderForListing?.(left.id) ?? 0)
-      );
-    })
-    .map((listing) =>
-      listingForResponse(listing, {
-        recentActivityLimit: options.recentActivityLimit,
-      }),
-    );
-}
-
-export function buildListing(
-  body: unknown,
-  options: {
-    sellerId?: string;
-    now?: StoreClock;
-    listingId?: StoreIdGenerator;
-  } = {},
-): Listing {
-  const request = CreateListingRequestSchema.parse(body);
-  const now = options.now ?? defaultNow;
-  const timestamp = now();
-
-  return ListingSchema.parse({
-    id: (options.listingId ?? defaultIdGenerator("lst"))(),
-    sellerId: options.sellerId ?? defaultSellerId,
-    title: request.title,
-    description: request.description,
-    price: request.price,
-    quantity: request.quantity,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    publishState: "PENDING",
-    recentActivity: [],
-  });
-}
-
-export function buildWebhookPayload(
-  eventRequest: MockMarketplaceEventRequest,
-  options: {
-    now?: StoreClock;
-    eventId?: StoreIdGenerator;
-  } = {},
-): MarketplaceActivityWebhookPayload {
-  const now = options.now ?? defaultNow;
-  const basePayload = {
-    eventId:
-      eventRequest.eventId ?? (options.eventId ?? defaultIdGenerator("evt"))(),
-    listingId: eventRequest.listingId,
-    occurredAt: eventRequest.occurredAt ?? now(),
-  };
-
-  if (eventRequest.type === "item_sold") {
-    return MockMarketplaceItemSoldWebhookPayloadSchema.parse({
-      ...basePayload,
-      type: "item_sold",
-      quantitySold: eventRequest.quantitySold,
-      buyerUsername: eventRequest.buyerUsername,
-    });
-  }
-
-  return MockMarketplaceNewCommentWebhookPayloadSchema.parse({
-    ...basePayload,
-    type: "new_comment",
-    commentText: eventRequest.commentText,
-    commenterUsername: eventRequest.commenterUsername,
-  });
-}
-
-export function activityFromWebhook(
-  payload: MarketplaceActivityWebhookPayload,
-  options: { activityId?: StoreIdGenerator } = {},
-): ListingActivity {
-  const baseActivity = {
-    id: (options.activityId ?? defaultIdGenerator("act"))(),
-    eventId: payload.eventId,
-    listingId: payload.listingId,
-    occurredAt: payload.occurredAt,
-  };
-
-  if (payload.type === "item_sold") {
-    return ListingActivitySchema.parse({
-      ...baseActivity,
-      type: "item_sold",
-      quantitySold: payload.quantitySold,
-      buyerUsername: payload.buyerUsername,
-      summary: `Sold ${payload.quantitySold} item${
-        payload.quantitySold === 1 ? "" : "s"
-      }`,
-    });
-  }
-
-  return ListingActivitySchema.parse({
-    ...baseActivity,
-    type: "new_comment",
-    commentText: payload.commentText,
-    commenterUsername: payload.commenterUsername,
-    summary: `New comment: ${payload.commentText}`,
-  });
-}
-
-export function applyWebhookActivityToListing(
-  listing: Listing,
-  payload: MarketplaceActivityWebhookPayload,
-  activity: ListingActivity,
-  options: { now?: StoreClock } = {},
-): Listing {
-  const now = options.now ?? defaultNow;
-
-  return ListingSchema.parse({
-    ...listing,
-    quantity:
-      payload.type === "item_sold"
-        ? Math.max(0, listing.quantity - payload.quantitySold)
-        : listing.quantity,
-    updatedAt: now(),
-    recentActivity: [activity, ...listing.recentActivity],
-  });
-}
-
-export function applyPublishCompletionToListing(
-  listing: Listing,
-  payload: Extract<MockMarketplaceWebhookPayload, { type: "listing_published" }>,
-  options: { now?: StoreClock } = {},
-): Listing {
-  const now = options.now ?? defaultNow;
-
-  return ListingSchema.parse({
-    ...listing,
-    publishState: "PUBLISHED",
-    marketplaceListingId: payload.marketplaceListingId,
-    updatedAt: now(),
-  });
-}
+export {
+  activityFromWebhook,
+  applyPublishCompletionToListing,
+  applyWebhookActivityToListing,
+  buildListing,
+  buildMockMarketplaceWebhookPayload as buildWebhookPayload,
+  listingForResponse,
+  listingsForResponse,
+};
 
 export function createInMemoryListingStore(
   options: InMemoryListingStoreOptions = {},
@@ -341,7 +167,7 @@ export function createInMemoryListingStore(
     },
 
     async recordWebhookPayload(payload) {
-      if (processedWebhookEventIds.has(payload.eventId)) {
+      if (hasProcessedWebhookEvent(processedWebhookEventIds, payload.eventId)) {
         return { status: "duplicate" };
       }
 
