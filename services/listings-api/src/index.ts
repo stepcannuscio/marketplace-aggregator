@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
 
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { SQSClient } from "@aws-sdk/client-sqs";
 import {
   apiGatewayEventToCoreRequest,
   coreResponseToApiGatewayResult,
@@ -27,6 +30,8 @@ import {
   createInMemoryListingStore,
   type ListingStore,
 } from "@marketplace/local-store";
+import { createDynamoListingStore } from "@marketplace/dynamo-store";
+import { createSqsAfterListingCreated } from "./sqs.js";
 
 export { createInMemoryListingStore, type ListingStore } from "@marketplace/local-store";
 
@@ -176,16 +181,17 @@ export function startListingsApi(options: StartListingsApiOptions = {}) {
   return server;
 }
 
-/**
- * Local/demo placeholder until Phase 2 adds shared AWS persistence.
- * Real Lambda wiring should prefer createListingsApiLambdaHandler with an
- * explicit production store.
- */
 export const listingsApiLambdaHandler = createListingsApiLambdaHandler({
   demoToken: process.env.DEMO_TOKEN ?? defaultDemoToken,
-  store: createInMemoryListingStore({
+  store: createDynamoListingStore({
+    client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    tableName: process.env.LISTINGS_TABLE_NAME ?? "listings",
     sellerId: demoSellerId,
     recentActivityLimit,
+  }),
+  afterListingCreated: createSqsAfterListingCreated({
+    client: new SQSClient({}),
+    queueUrl: process.env.PUBLISH_QUEUE_URL ?? "",
   }),
 });
 

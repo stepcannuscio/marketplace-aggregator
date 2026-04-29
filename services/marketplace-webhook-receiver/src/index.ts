@@ -1,10 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
 
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
   createInMemoryListingStore,
   type ListingStore,
 } from "@marketplace/local-store";
+import { createDynamoListingStore } from "@marketplace/dynamo-store";
 import {
   apiGatewayEventToCoreRequest,
   coreResponseToApiGatewayResult,
@@ -153,13 +156,11 @@ export function startWebhookReceiver(options: StartWebhookReceiverOptions) {
   return server;
 }
 
-/**
- * Local/demo placeholder until Phase 2 adds shared AWS persistence.
- * Real Lambda wiring should prefer createWebhookReceiverLambdaHandler with an
- * explicit production store.
- */
 export const webhookReceiverLambdaHandler = createWebhookReceiverLambdaHandler({
-  store: createInMemoryListingStore(),
+  store: createDynamoListingStore({
+    client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    tableName: process.env.LISTINGS_TABLE_NAME ?? "listings",
+  }),
   webhookSecret:
     process.env.MOCK_MARKETPLACE_WEBHOOK_SECRET ?? defaultWebhookSecret,
 });
