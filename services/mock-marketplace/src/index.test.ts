@@ -101,8 +101,21 @@ function createHandler(options: { fetchImpl?: typeof fetch } = {}) {
 }
 
 describe("mock marketplace API", () => {
-  it("publishes listings with idempotency", async () => {
-    const handler = createHandler();
+  it("publishes listings with idempotency and signed publish webhooks", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          received: true,
+          duplicate: false,
+          eventId: "publish_mock_lst_1",
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+    const handler = createHandler({ fetchImpl });
     const first = await request(handler, {
       method: "POST",
       url: "/mock-marketplace/listings",
@@ -133,6 +146,47 @@ describe("mock marketplace API", () => {
       marketplaceListingId: "mock_lst_1",
       duplicate: true,
     });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    const forwardedBodies = fetchImpl.mock.calls.map((call) => {
+      const init = call[1];
+
+      if (typeof init?.body !== "string") {
+        throw new Error("Expected forwarded webhook body to be a string.");
+      }
+
+      const expectedSignature = `sha256=${createHmac("sha256", webhookSecret)
+        .update(init.body)
+        .digest("hex")}`;
+
+      expect(call[0]).toBe(webhookUrl);
+      expect(init).toMatchObject({
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [mockMarketplaceSignatureHeaderName]: expectedSignature,
+        },
+      });
+
+      return JSON.parse(init.body) as unknown;
+    });
+
+    expect(forwardedBodies).toEqual([
+      {
+        eventId: "publish_mock_lst_1",
+        listingId: "lst_1",
+        occurredAt: "2026-01-02T00:00:00.000Z",
+        type: "listing_published",
+        marketplaceListingId: "mock_lst_1",
+      },
+      {
+        eventId: "publish_mock_lst_1",
+        listingId: "lst_1",
+        occurredAt: "2026-01-02T00:00:00.000Z",
+        type: "listing_published",
+        marketplaceListingId: "mock_lst_1",
+      },
+    ]);
   });
 
   it("requires idempotency keys for listing publishes", async () => {

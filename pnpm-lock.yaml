@@ -118,9 +118,21 @@ importers:
 
   services/local-backend:
     dependencies:
+      '@marketplace/listings-api':
+        specifier: workspace:*
+        version: link:../listings-api
       '@marketplace/local-store':
         specifier: workspace:*
         version: link:../../packages/local-store
+      '@marketplace/marketplace-publisher':
+        specifier: workspace:*
+        version: link:../marketplace-publisher
+      '@marketplace/marketplace-webhook-receiver':
+        specifier: workspace:*
+        version: link:../marketplace-webhook-receiver
+      '@marketplace/mock-marketplace':
+        specifier: workspace:*
+        version: link:../mock-marketplace
       '@marketplace/shared':
         specifier: workspace:*
         version: link:../../packages/shared

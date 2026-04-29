@@ -5,6 +5,7 @@ import {
   CreateListingResponseSchema,
   ListListingsResponseSchema,
   projectName,
+  type Listing,
 } from "@marketplace/shared";
 import {
   createInMemoryListingStore,
@@ -23,12 +24,14 @@ const recentActivityLimit = 10;
 export interface ListingsApiOptions {
   store: ListingStore;
   demoToken?: string;
+  afterListingCreated?: (listing: Listing) => void | Promise<void>;
 }
 
 export interface StartListingsApiOptions {
   port?: number;
   demoToken?: string;
   store?: ListingStore;
+  afterListingCreated?: (listing: Listing) => void | Promise<void>;
 }
 
 function getHeader(request: IncomingMessage, name: string) {
@@ -136,6 +139,14 @@ export function createListingsApiHandler(options: ListingsApiOptions) {
             listing: result.listing,
           }),
         );
+
+        if (result.created) {
+          void (async () => options.afterListingCreated?.(result.listing))().catch(
+            (error) => {
+              console.error("Listing post-create callback failed.", error);
+            },
+          );
+        }
         return;
       }
 
@@ -188,7 +199,11 @@ export function startListingsApi(options: StartListingsApiOptions = {}) {
       sellerId: demoSellerId,
       recentActivityLimit,
     });
-  const server = createListingsApiServer({ store, demoToken });
+  const server = createListingsApiServer({
+    store,
+    demoToken,
+    afterListingCreated: options.afterListingCreated,
+  });
 
   server.listen(port, () => {
     console.log(

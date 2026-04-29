@@ -8,9 +8,11 @@ import {
   MockMarketplaceEventResponseSchema,
   MockMarketplaceListingRequestSchema,
   MockMarketplaceListingResponseSchema,
+  MockMarketplaceWebhookPayloadSchema,
   mockMarketplaceSignatureHeaderName,
   projectName,
   type AcceptedEvent,
+  type MockMarketplaceWebhookPayload,
 } from "@marketplace/shared";
 
 export const serviceName = "mock-marketplace";
@@ -33,6 +35,7 @@ export interface StartMockMarketplaceOptions extends MockMarketplaceOptions {
 }
 
 interface PublishedListing {
+  listingId: string;
   marketplaceListingId: string;
 }
 
@@ -121,6 +124,48 @@ async function parseResponseBody(response: Response) {
   return JSON.parse(text) as unknown;
 }
 
+async function deliverSignedWebhook(
+  payload: MockMarketplaceWebhookPayload,
+  options: {
+    fetchImpl: typeof fetch;
+    webhookSecret: string;
+    webhookUrl: string;
+  },
+) {
+  const rawBody = JSON.stringify(payload);
+  const webhookResponse = await options.fetchImpl(options.webhookUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [mockMarketplaceSignatureHeaderName]: signMockMarketplaceWebhook(
+        rawBody,
+        options.webhookSecret,
+      ),
+    },
+    body: rawBody,
+  });
+  const webhookBody = await parseResponseBody(webhookResponse);
+
+  return {
+    ok: webhookResponse.ok,
+    status: webhookResponse.status,
+    body: webhookBody,
+  };
+}
+
+function buildListingPublishedWebhookPayload(
+  publishedListing: PublishedListing,
+  options: { now: () => string },
+): MockMarketplaceWebhookPayload {
+  return MockMarketplaceWebhookPayloadSchema.parse({
+    eventId: `publish_${publishedListing.marketplaceListingId}`,
+    listingId: publishedListing.listingId,
+    occurredAt: options.now(),
+    type: "listing_published",
+    marketplaceListingId: publishedListing.marketplaceListingId,
+  });
+}
+
 export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {}) {
   const demoToken = options.demoToken ?? defaultDemoToken;
   const webhookSecret = options.webhookSecret ?? defaultWebhookSecret;
@@ -159,6 +204,25 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
         const existingListing = listingsByIdempotencyKey.get(idempotencyKey);
 
         if (existingListing) {
+          const payload = buildListingPublishedWebhookPayload(existingListing, {
+            now: getNow,
+          });
+          const webhookDelivery = await deliverSignedWebhook(payload, {
+            fetchImpl,
+            webhookSecret,
+            webhookUrl,
+          });
+
+          if (!webhookDelivery.ok) {
+            sendJson(response, webhookDelivery.status, webhookDelivery.body ?? {
+              error: {
+                code: "webhook_delivery_failed",
+                message: "Webhook receiver rejected the event.",
+              },
+            });
+            return;
+          }
+
           sendJson(
             response,
             200,
@@ -172,10 +236,29 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
 
         const listingRequest = MockMarketplaceListingRequestSchema.parse(body);
         const publishedListing = {
+          listingId: listingRequest.listingId,
           marketplaceListingId: marketplaceListingIdFor(listingRequest.listingId),
         };
 
         listingsByIdempotencyKey.set(idempotencyKey, publishedListing);
+        const payload = buildListingPublishedWebhookPayload(publishedListing, {
+          now: getNow,
+        });
+        const webhookDelivery = await deliverSignedWebhook(payload, {
+          fetchImpl,
+          webhookSecret,
+          webhookUrl,
+        });
+
+        if (!webhookDelivery.ok) {
+          sendJson(response, webhookDelivery.status, webhookDelivery.body ?? {
+            error: {
+              code: "webhook_delivery_failed",
+              message: "Webhook receiver rejected the event.",
+            },
+          });
+          return;
+        }
 
         sendJson(
           response,
@@ -195,22 +278,14 @@ export function createMockMarketplaceHandler(options: MockMarketplaceOptions = {
         const payload = buildWebhookPayload(eventRequest, {
           now: getNow,
         });
-        const rawBody = JSON.stringify(payload);
-        const webhookResponse = await fetchImpl(webhookUrl, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            [mockMarketplaceSignatureHeaderName]: signMockMarketplaceWebhook(
-              rawBody,
-              webhookSecret,
-            ),
-          },
-          body: rawBody,
+        const webhookDelivery = await deliverSignedWebhook(payload, {
+          fetchImpl,
+          webhookSecret,
+          webhookUrl,
         });
-        const webhookBody = await parseResponseBody(webhookResponse);
 
-        if (!webhookResponse.ok) {
-          sendJson(response, webhookResponse.status, webhookBody ?? {
+        if (!webhookDelivery.ok) {
+          sendJson(response, webhookDelivery.status, webhookDelivery.body ?? {
             error: {
               code: "webhook_delivery_failed",
               message: "Webhook receiver rejected the event.",

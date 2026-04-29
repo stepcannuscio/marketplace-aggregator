@@ -159,6 +159,44 @@ describe("marketplace webhook receiver", () => {
     });
   });
 
+  it("accepts valid signed listing_published webhooks and mutates the shared store", async () => {
+    const { handler, store } = createHandler();
+    const created = await store.createListing({
+      idempotencyKey: "create-once",
+      body: createBody("Desk lamp"),
+    });
+    const rawBody = JSON.stringify({
+      eventId: "publish_mock_lst_1",
+      listingId: created.listing.id,
+      occurredAt: "2026-01-02T00:00:00.000Z",
+      type: "listing_published",
+      marketplaceListingId: "mock_lst_1",
+    });
+
+    const response = await request(handler, {
+      method: "POST",
+      url: "/webhooks/mock-marketplace",
+      headers: signedHeaders(rawBody),
+      rawBody,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(jsonBody(response)).toEqual({
+      received: true,
+      duplicate: false,
+      eventId: "publish_mock_lst_1",
+    });
+    await expect(store.listListings()).resolves.toMatchObject({
+      listings: [
+        {
+          publishState: "PUBLISHED",
+          marketplaceListingId: "mock_lst_1",
+          recentActivity: [],
+        },
+      ],
+    });
+  });
+
   it("rejects invalid signatures", async () => {
     const { handler } = createHandler();
     const rawBody = JSON.stringify({
@@ -167,6 +205,31 @@ describe("marketplace webhook receiver", () => {
       occurredAt: "2026-01-02T00:00:00.000Z",
       type: "new_comment",
       commentText: "Is this available?",
+    });
+
+    const response = await request(handler, {
+      method: "POST",
+      url: "/webhooks/mock-marketplace",
+      headers: signedHeaders(rawBody, "wrong-secret"),
+      rawBody,
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(jsonBody(response)).toMatchObject({
+      error: {
+        code: "invalid_signature",
+      },
+    });
+  });
+
+  it("rejects invalid listing_published webhook signatures", async () => {
+    const { handler } = createHandler();
+    const rawBody = JSON.stringify({
+      eventId: "publish_mock_lst_1",
+      listingId: "lst_1",
+      occurredAt: "2026-01-02T00:00:00.000Z",
+      type: "listing_published",
+      marketplaceListingId: "mock_lst_1",
     });
 
     const response = await request(handler, {

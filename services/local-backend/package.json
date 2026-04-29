@@ -8,7 +8,11 @@
     "dev": "pnpm --filter @marketplace/local-store build && tsx watch src/index.ts"
   },
   "dependencies": {
+    "@marketplace/listings-api": "workspace:*",
     "@marketplace/local-store": "workspace:*",
+    "@marketplace/marketplace-publisher": "workspace:*",
+    "@marketplace/marketplace-webhook-receiver": "workspace:*",
+    "@marketplace/mock-marketplace": "workspace:*",
     "@marketplace/shared": "workspace:*"
   },
   "devDependencies": {

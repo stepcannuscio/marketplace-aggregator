@@ -11,6 +11,12 @@ export const MockMarketplaceEventTypeSchema = z.enum([
   "new_comment",
 ]);
 
+export const MockMarketplaceWebhookTypeSchema = z.enum([
+  "item_sold",
+  "new_comment",
+  "listing_published",
+]);
+
 export const PriceSchema = z.object({
   amount: z.number().positive(),
   currency: z.string().length(3).default("USD"),
@@ -118,9 +124,16 @@ export const MockMarketplaceNewCommentWebhookPayloadSchema =
     commenterUsername: z.string().min(1).optional(),
   }).strict();
 
+export const MockMarketplaceListingPublishedWebhookPayloadSchema =
+  MockMarketplaceWebhookBaseSchema.extend({
+    type: z.literal("listing_published"),
+    marketplaceListingId: z.string().min(1),
+  }).strict();
+
 export const MockMarketplaceWebhookPayloadSchema = z.discriminatedUnion("type", [
   MockMarketplaceItemSoldWebhookPayloadSchema,
   MockMarketplaceNewCommentWebhookPayloadSchema,
+  MockMarketplaceListingPublishedWebhookPayloadSchema,
 ]);
 
 export const CreateListingResponseSchema = z.object({

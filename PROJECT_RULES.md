@@ -8,7 +8,7 @@ agent handoff context.
 - Build from scratch with a local-first workflow.
 - The prototype targets a single mocked marketplace: `mock-marketplace`.
 - The evaluator path is: create listing -> async outbound send -> signed
-  webhook -> updated listing activity.
+  webhook -> updated listing read model.
 - The MVP UI is intentionally plain and browser-driven.
 
 ## Fixed Stack

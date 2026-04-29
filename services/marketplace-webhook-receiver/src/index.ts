@@ -128,7 +128,7 @@ export function createWebhookReceiverHandler(options: WebhookReceiverOptions) {
       );
       const result = await options.store.recordWebhookPayload(payload);
 
-      if (result.missingListing) {
+      if (result.status === "missing_listing") {
         sendError(response, 404, "listing_not_found", "Listing not found.");
         return;
       }
@@ -138,7 +138,7 @@ export function createWebhookReceiverHandler(options: WebhookReceiverOptions) {
         200,
         WebhookAcknowledgementSchema.parse({
           received: true,
-          duplicate: result.duplicate ?? false,
+          duplicate: result.status === "duplicate",
           eventId: payload.eventId,
         }),
       );

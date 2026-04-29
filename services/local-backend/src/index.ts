@@ -4,6 +4,10 @@ import { createInMemoryListingStore } from "@marketplace/local-store";
 import { projectName } from "@marketplace/shared";
 
 import { startListingsApi } from "../../listings-api/src/index.js";
+import {
+  publishListing,
+  publishToMockMarketplace,
+} from "../../marketplace-publisher/src/publish.js";
 import { startWebhookReceiver } from "../../marketplace-webhook-receiver/src/index.js";
 import { startMockMarketplace } from "../../mock-marketplace/src/index.js";
 
@@ -26,11 +30,27 @@ const store = createInMemoryListingStore({
 });
 
 const webhookUrl = `http://localhost:${webhookReceiverPort}/webhooks/mock-marketplace`;
+const publishToMockMarketplaceDelivery = publishToMockMarketplace({
+  baseUrl: `http://localhost:${mockMarketplacePort}`,
+  headers: {
+    Authorization: `Bearer ${demoToken}`,
+  },
+});
 const servers: Server[] = [
   startListingsApi({
     port: listingsApiPort,
     demoToken,
     store,
+    afterListingCreated: async (listing) => {
+      const outcome = await publishListing(listing, {
+        deliver: publishToMockMarketplaceDelivery,
+        idempotencyKey: `publish-${listing.id}`,
+      });
+
+      if (outcome.kind !== "published") {
+        console.error("Local auto-publish failed.", outcome);
+      }
+    },
   }),
   startWebhookReceiver({
     port: webhookReceiverPort,

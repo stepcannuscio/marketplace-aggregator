@@ -29,8 +29,8 @@ This starts the local services in parallel, including:
 - Demo token: `demo-token`
 
 Open `http://localhost:5173`, keep `demo-token` in the token field, create a
-listing, and use the mock marketplace controls on the listing to trigger
-`item_sold` or `new_comment`.
+listing, and wait briefly for polling to show it as published. Use the mock
+marketplace controls on the listing to trigger `item_sold` or `new_comment`.
 
 The web UI reads through Vite's `/api` proxy. Listing routes proxy to port
 `4000`; mock marketplace routes proxy to port `4001`. The local backend runner
@@ -120,8 +120,8 @@ pnpm dev:local
 1. Open `http://localhost:5173`.
 2. Use `demo-token` in the token field.
 3. Create a listing with a title, description, and USD price.
-4. Confirm the listing appears with `publishState`, quantity, marketplace ID
-   shown as not assigned, and recent activity.
+4. Confirm the listing appears first as `PENDING`, then polling updates it to
+   `PUBLISHED` with a marketplace ID.
 5. Use the mock marketplace panel to trigger `item_sold` and `new_comment`.
 6. Confirm recent activity updates inline on the listing.
 
@@ -152,8 +152,10 @@ The created listing should include:
 - `recentActivity: []`
 
 It should not include `marketplaceListingId` until a later publish step assigns
-one. The current local demo does not yet wire that publish outcome back into the
-listing store, so the UI normally shows the marketplace ID as not assigned.
+one. In the full local demo, that publish step runs automatically in the
+background: the local backend publishes to the mock marketplace, the mock
+marketplace sends a signed `listing_published` webhook, and the shared store is
+updated.
 
 Run the same command again with the same `Idempotency-Key`. The API should
 return `200` with the original listing instead of creating a duplicate.
@@ -167,7 +169,8 @@ curl -i http://localhost:4000/listings \
 
 Listings are returned newest first. Each listing includes inline
 `recentActivity`, so `GET /listings` contains enough data to render the main
-local UI.
+local UI. After the publish webhook is processed, this response should show the
+listing with `publishState: "PUBLISHED"` and `marketplaceListingId`.
 
 Exercise the standalone mock marketplace publish endpoint:
 
@@ -189,8 +192,10 @@ curl -i http://localhost:4001/mock-marketplace/listings \
 
 Replace `LISTING_ID` with the listing id from the create response. The response
 should include `marketplaceListingId`. This endpoint is useful for testing the
-mock marketplace contract and idempotency behavior; by itself, it does not
-update the listings API read model.
+mock marketplace contract and idempotency behavior. In the full local backend,
+it also sends a signed `listing_published` webhook to the webhook receiver, so
+it can update the listings API read model when the receiver shares the same
+in-memory store.
 
 Add mock activity:
 

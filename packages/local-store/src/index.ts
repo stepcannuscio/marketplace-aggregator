@@ -2,7 +2,8 @@ import {
   CreateListingRequestSchema,
   ListingActivitySchema,
   ListingSchema,
-  MockMarketplaceWebhookPayloadSchema,
+  MockMarketplaceItemSoldWebhookPayloadSchema,
+  MockMarketplaceNewCommentWebhookPayloadSchema,
   type Listing,
   type ListingActivity,
   type MockMarketplaceEventRequest,
@@ -42,21 +43,26 @@ export interface ListListingsResult {
   listings: Listing[];
 }
 
+type MarketplaceActivityWebhookPayload = Extract<
+  MockMarketplaceWebhookPayload,
+  { type: "item_sold" | "new_comment" }
+>;
+
 export type RecordWebhookPayloadResult =
   | {
-      duplicate: true;
-      missingListing?: false;
-      listing?: Listing;
+      status: "duplicate";
     }
   | {
-      duplicate?: false;
-      missingListing: true;
+      status: "missing_listing";
     }
   | {
-      duplicate: false;
-      missingListing?: false;
+      status: "activity_recorded";
       listing: Listing;
       activity: ListingActivity;
+    }
+  | {
+      status: "publish_completed";
+      listing: Listing;
     };
 
 export interface ListingStore {
@@ -176,7 +182,7 @@ export function buildWebhookPayload(
     now?: StoreClock;
     eventId?: StoreIdGenerator;
   } = {},
-): MockMarketplaceWebhookPayload {
+): MarketplaceActivityWebhookPayload {
   const now = options.now ?? defaultNow;
   const basePayload = {
     eventId:
@@ -186,7 +192,7 @@ export function buildWebhookPayload(
   };
 
   if (eventRequest.type === "item_sold") {
-    return MockMarketplaceWebhookPayloadSchema.parse({
+    return MockMarketplaceItemSoldWebhookPayloadSchema.parse({
       ...basePayload,
       type: "item_sold",
       quantitySold: eventRequest.quantitySold,
@@ -194,7 +200,7 @@ export function buildWebhookPayload(
     });
   }
 
-  return MockMarketplaceWebhookPayloadSchema.parse({
+  return MockMarketplaceNewCommentWebhookPayloadSchema.parse({
     ...basePayload,
     type: "new_comment",
     commentText: eventRequest.commentText,
@@ -203,7 +209,7 @@ export function buildWebhookPayload(
 }
 
 export function activityFromWebhook(
-  payload: MockMarketplaceWebhookPayload,
+  payload: MarketplaceActivityWebhookPayload,
   options: { activityId?: StoreIdGenerator } = {},
 ): ListingActivity {
   const baseActivity = {
@@ -236,7 +242,7 @@ export function activityFromWebhook(
 
 export function applyWebhookActivityToListing(
   listing: Listing,
-  payload: MockMarketplaceWebhookPayload,
+  payload: MarketplaceActivityWebhookPayload,
   activity: ListingActivity,
   options: { now?: StoreClock } = {},
 ): Listing {
@@ -250,6 +256,21 @@ export function applyWebhookActivityToListing(
         : listing.quantity,
     updatedAt: now(),
     recentActivity: [activity, ...listing.recentActivity],
+  });
+}
+
+export function applyPublishCompletionToListing(
+  listing: Listing,
+  payload: Extract<MockMarketplaceWebhookPayload, { type: "listing_published" }>,
+  options: { now?: StoreClock } = {},
+): Listing {
+  const now = options.now ?? defaultNow;
+
+  return ListingSchema.parse({
+    ...listing,
+    publishState: "PUBLISHED",
+    marketplaceListingId: payload.marketplaceListingId,
+    updatedAt: now(),
   });
 }
 
@@ -321,13 +342,34 @@ export function createInMemoryListingStore(
 
     async recordWebhookPayload(payload) {
       if (processedWebhookEventIds.has(payload.eventId)) {
-        return { duplicate: true };
+        return { status: "duplicate" };
       }
 
       const storedListing = listingsById.get(payload.listingId);
 
       if (!storedListing) {
-        return { missingListing: true };
+        return { status: "missing_listing" };
+      }
+
+      if (payload.type === "listing_published") {
+        const listing = applyPublishCompletionToListing(
+          storedListing.listing,
+          payload,
+          { now: resolvedOptions.now },
+        );
+
+        listingsById.set(payload.listingId, {
+          ...storedListing,
+          listing,
+        });
+        processedWebhookEventIds.add(payload.eventId);
+
+        return {
+          status: "publish_completed",
+          listing: listingForResponse(listing, {
+            recentActivityLimit: resolvedOptions.recentActivityLimit,
+          }),
+        };
       }
 
       const activity = activityFromWebhook(payload, {
@@ -347,7 +389,7 @@ export function createInMemoryListingStore(
       processedWebhookEventIds.add(payload.eventId);
 
       return {
-        duplicate: false,
+        status: "activity_recorded",
         listing: listingForResponse(listing, {
           recentActivityLimit: resolvedOptions.recentActivityLimit,
         }),

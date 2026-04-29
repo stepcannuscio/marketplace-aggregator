@@ -11,6 +11,7 @@
     { "path": "../../packages/shared" },
     { "path": "../../packages/local-store" },
     { "path": "../listings-api" },
+    { "path": "../marketplace-publisher" },
     { "path": "../marketplace-webhook-receiver" },
     { "path": "../mock-marketplace" }
   ]

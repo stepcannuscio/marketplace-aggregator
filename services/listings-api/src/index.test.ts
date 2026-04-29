@@ -295,6 +295,51 @@ describe("listings API", () => {
     expect(second.listing).toEqual(first.listing);
   });
 
+  it("invokes the post-create callback only for newly created listings", async () => {
+    const afterListingCreated = vi.fn();
+    const handler = createListingsApiHandler({
+      demoToken,
+      afterListingCreated,
+      store: createInMemoryListingStore({
+        now: () => "2026-01-01T00:00:00.000Z",
+        idGenerators: {
+          listingId: () => "lst_callback",
+        },
+      }),
+    });
+
+    const first = await request(handler, {
+      method: "POST",
+      url: "/listings",
+      headers: {
+        Authorization: `Bearer ${demoToken}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": "create-once",
+      },
+      body: createBody("Desk lamp"),
+    });
+    const duplicate = await request(handler, {
+      method: "POST",
+      url: "/listings",
+      headers: {
+        Authorization: `Bearer ${demoToken}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": "create-once",
+      },
+      body: createBody("Different title"),
+    });
+
+    expect(first.statusCode).toBe(201);
+    expect(duplicate.statusCode).toBe(200);
+    expect(afterListingCreated).toHaveBeenCalledTimes(1);
+    expect(afterListingCreated).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "lst_callback",
+        publishState: "PENDING",
+      }),
+    );
+  });
+
   it("lists newest listings first", async () => {
     const store = createDeterministicStore();
 
@@ -329,7 +374,7 @@ describe("listings API", () => {
     });
     const listings = await store.listListings();
 
-    expect(result).toMatchObject({ duplicate: false });
+    expect(result).toMatchObject({ status: "activity_recorded" });
     expect(listings.listings[0]).toMatchObject({
       quantity: 0,
       recentActivity: [
@@ -361,9 +406,82 @@ describe("listings API", () => {
     const duplicate = await store.recordWebhookPayload(payload);
     const listings = await store.listListings();
 
-    expect(duplicate).toEqual({ duplicate: true });
+    expect(duplicate).toEqual({ status: "duplicate" });
     expect(listings.listings[0]?.quantity).toBe(2);
     expect(listings.listings[0]?.recentActivity).toHaveLength(1);
+  });
+
+  it("records listing_published webhooks without adding activity", async () => {
+    const store = createDeterministicStore();
+    const created = await store.createListing({
+      idempotencyKey: "publish-listing",
+      body: createBody("Desk lamp", 3),
+    });
+
+    const result = await store.recordWebhookPayload({
+      eventId: "publish_mock_lst_1",
+      listingId: created.listing.id,
+      occurredAt: "2026-01-01T00:01:00.000Z",
+      type: "listing_published",
+      marketplaceListingId: "mock_lst_1",
+    });
+    const listings = await store.listListings();
+
+    expect(result).toMatchObject({
+      status: "publish_completed",
+      listing: {
+        publishState: "PUBLISHED",
+        marketplaceListingId: "mock_lst_1",
+      },
+    });
+    expect(listings.listings[0]).toMatchObject({
+      publishState: "PUBLISHED",
+      marketplaceListingId: "mock_lst_1",
+      recentActivity: [],
+    });
+  });
+
+  it("ignores duplicate listing_published webhooks", async () => {
+    const store = createDeterministicStore();
+    const created = await store.createListing({
+      idempotencyKey: "duplicate-publish-webhook",
+      body: createBody("Desk lamp", 3),
+    });
+    const payload = {
+      eventId: "publish_mock_lst_1",
+      listingId: created.listing.id,
+      occurredAt: "2026-01-01T00:01:00.000Z",
+      type: "listing_published" as const,
+      marketplaceListingId: "mock_lst_1",
+    };
+
+    await store.recordWebhookPayload(payload);
+    const duplicate = await store.recordWebhookPayload({
+      ...payload,
+      marketplaceListingId: "mock_lst_changed",
+    });
+    const listings = await store.listListings();
+
+    expect(duplicate).toEqual({ status: "duplicate" });
+    expect(listings.listings[0]).toMatchObject({
+      publishState: "PUBLISHED",
+      marketplaceListingId: "mock_lst_1",
+      recentActivity: [],
+    });
+  });
+
+  it("reports missing listings for listing_published webhook payloads", async () => {
+    const store = createDeterministicStore();
+
+    await expect(
+      store.recordWebhookPayload({
+        eventId: "publish_mock_missing",
+        listingId: "lst_missing",
+        occurredAt: "2026-01-01T00:01:00.000Z",
+        type: "listing_published",
+        marketplaceListingId: "mock_missing",
+      }),
+    ).resolves.toEqual({ status: "missing_listing" });
   });
 
   it("reports missing listings for webhook payloads", async () => {
@@ -377,7 +495,7 @@ describe("listings API", () => {
         type: "new_comment",
         commentText: "Is this available?",
       }),
-    ).resolves.toEqual({ missingListing: true });
+    ).resolves.toEqual({ status: "missing_listing" });
   });
 
   it("sorts and limits recent activity in listing responses", async () => {
